@@ -18,6 +18,14 @@ echo "── memory architecture ───────────────�
 python3 .github/evals/skills/test_memory_architecture.py
 
 echo ""
+echo "── script placement (no stray *.sh at repo root) ───────────"
+python3 .github/evals/skills/test_script_placement.py
+
+echo ""
+echo "── boss contract (chain of command readable + roster-free) ─"
+python3 .github/evals/skills/test_boss_contract.py
+
+echo ""
 echo "── toolkit smoke (delegate import + eval freshness) ─────────────"
 python3 .github/evals/skills/test_toolkit_smoke.py
 
@@ -35,6 +43,14 @@ if [[ -f .github/evals/tools/test_ask_logged.py ]]; then
   python3 .github/evals/tools/test_ask_logged.py
 else
   echo "metered-ask eval not installed — skipping"
+fi
+
+echo ""
+echo "── version drift (dom status knows when a bot is stale) ────"
+if [[ -f .github/evals/tools/test_version_drift.py ]]; then
+  python3 .github/evals/tools/test_version_drift.py
+else
+  echo "version-drift eval not installed — skipping"
 fi
 
 echo ""

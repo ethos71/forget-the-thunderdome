@@ -14,8 +14,12 @@ venv/
 *credentials*.json
 *token*.pickle
 
-# dom delegation usage log + agent_tools backups (read by dom usage)
-.dom/
+# dom runtime data — delegation usage log + agent_tools backups (read by dom usage).
+# BOSS.md + VERSION are tracked on purpose: every agent landing in this repo
+# must be able to read who the boss is from a cold start.
+.dom/*
+!.dom/BOSS.md
+!.dom/VERSION
 
 # @dom private roster — never ship into this PUBLIC repo (Decision A)
 .github/dom-bots.json

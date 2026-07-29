@@ -98,11 +98,97 @@ _dom_pull() {
   echo "  ollama pull deepseek-coder:6.7b  (strong on Python/SQL)"
 }
 
+# ── Toolkit version drift (@dom vs what's installed here) ────────────────────
+# `.dom/VERSION` records the toolkit version install.sh last wrote into this
+# repo. Comparing it against @dom's published DOM_VERSION is the only way a
+# bot can tell "I'm current" from "I've been stale for three weeks" — before
+# this, drift was invisible until something broke.
+
+# Repo root from the tools dir (.github/commands/ → repo root).
+_dom_repo_root() { (cd "$DOM_TOOLS_DIR/../.." && pwd); }
+
+# Version installed HERE. Empty = pre-2026.07.28 toolkit (no .dom/VERSION).
+_dom_installed_version() {
+  local f; f="$(_dom_repo_root)/.dom/VERSION"
+  [[ -f "$f" ]] || return 1
+  local v; v="$(grep -m1 '^dom_version=' "$f" 2>/dev/null | cut -d= -f2-)"
+  [[ -n "$v" ]] && printf '%s' "$v"
+}
+
+# Version @dom publishes. Prefers a local clone (fast, offline); falls back to
+# the raw install.sh on a short timeout so `dom status` never hangs on a plane.
+_dom_published_version() {
+  local src="${DOM_SOURCE:-$HOME/workspace/dom}" v=""
+  if [[ -f "$src/install.sh" ]]; then
+    v="$(grep -m1 '^DOM_VERSION=' "$src/install.sh" 2>/dev/null | cut -d'"' -f2)"
+  fi
+  if [[ -z "$v" && "${DOM_VERSION_CHECK:-1}" != "0" ]] && command -v curl &>/dev/null; then
+    v="$(curl -fsS --max-time 3 \
+           https://raw.githubusercontent.com/ethos71/dom/main/install.sh 2>/dev/null \
+         | grep -m1 '^DOM_VERSION=' | cut -d'"' -f2)"
+  fi
+  [[ -n "$v" ]] && printf '%s' "$v"
+}
+
+# Compare two YYYY.MM.DD[.N] versions field-by-field, NUMERICALLY. A string
+# compare gets 2026.07.28.10 vs 2026.07.28.2 backwards. Echoes -1 / 0 / 1.
+_dom_vercmp() {
+  local a="$1" b="$2" i ai bi
+  local -a A B
+  IFS='.' read -r -a A <<< "$a"
+  IFS='.' read -r -a B <<< "$b"
+  for i in 0 1 2 3; do
+    ai=$(( 10#${A[i]:-0} )); bi=$(( 10#${B[i]:-0} ))
+    (( ai < bi )) && { echo -1; return; }
+    (( ai > bi )) && { echo 1; return; }
+  done
+  echo 0
+}
+
+# Whole days between two YYYY.MM.DD versions ("" if either won't parse).
+_dom_verdays() {
+  local d1 d2
+  d1="$(date -d "$(echo "$1" | cut -d. -f1-3 | tr '.' '-')" +%s 2>/dev/null)" || return
+  d2="$(date -d "$(echo "$2" | cut -d. -f1-3 | tr '.' '-')" +%s 2>/dev/null)" || return
+  [[ -n "$d1" && -n "$d2" ]] || return
+  echo $(( (d2 - d1) / 86400 ))
+}
+
+# _dom_version_drift — one status line. Public via `dom status` / `dom update --check`.
+_dom_version_drift() {
+  local here published cmp days
+  here="$(_dom_installed_version || true)"
+  published="$(_dom_published_version || true)"
+
+  if [[ -z "$here" ]]; then
+    echo "  ⚠️  toolkit      → no .dom/VERSION (pre-2026.07.28 install)"
+    echo "     Fix: dom update            (writes .dom/BOSS.md + .dom/VERSION)"
+    return 0
+  fi
+  if [[ -z "$published" ]]; then
+    echo "  💡 toolkit      → v$here installed; @dom unreachable (offline / no local clone)"
+    return 0
+  fi
+
+  cmp="$(_dom_vercmp "$here" "$published")"
+  case "$cmp" in
+    0)  echo "  ✅ toolkit      → v$here (current with @dom)" ;;
+    -1) days="$(_dom_verdays "$here" "$published")"
+        echo "  ⚠️  toolkit      → v$here, @dom is at v$published${days:+ ($days days behind)}"
+        echo "     Fix: dom update            (then commit the refreshed files)" ;;
+    1)  echo "  💡 toolkit      → v$here is AHEAD of @dom's v$published"
+        echo "     (you're in the dom repo mid-release, or DOM_SOURCE points at a stale clone)" ;;
+  esac
+}
+
 # _dom_status — show AI team readiness.  Public: `dom status`
 _dom_status() {
   echo ""
   echo "dom AI team Status"
   echo "─────────────────────────"
+
+  # Toolkit drift first — a stale toolkit explains a lot of the rest.
+  _dom_version_drift
 
   # Ollama
   if command -v ollama &>/dev/null; then
@@ -167,3 +253,5 @@ _dom_status() {
 }
 
 export -f ask route gemini _dom_task _dom_pull _dom_status 2>/dev/null || true
+export -f _dom_repo_root _dom_installed_version _dom_published_version \
+          _dom_vercmp _dom_verdays _dom_version_drift 2>/dev/null || true

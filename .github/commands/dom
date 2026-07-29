@@ -6,7 +6,7 @@
 #
 #   dom usage [--since N] [--json] [--md]   token/cost/latency report + Ollama audit
 #   dom report [--since N]                  save usage report to docs/usage-reports/<date>.md
-#   dom status                              AI team readiness (ollama/route/gemini/keys)
+#   dom status                              AI team readiness (toolkit drift/ollama/route/keys)
 #   dom task <file> 'change' ['test']       delegate an atomic code task (auto-routed)
 #   dom pull                                pull the recommended local code model
 #   dom ask 'question'                      free local Q&A (Ollama)
@@ -16,6 +16,7 @@
 #   dom intake [<bot>]                      a bot's own open @dom tasks (bot-side)
 #   dom bots                                @dom's bot roster
 #   dom update [--check]                    refresh this repo's toolkit from @dom (the boss)
+#                                           --check exits 1 when stale, so cron/CI can gate
 #   dom start | dom restart                 repo's app lifecycle (if the repo ships them)
 #   dom help                                this text
 #
@@ -68,6 +69,19 @@ case "$cmd" in
       else
         echo "dom update: would fetch from github.com/ethos71/dom (no local $SRC)"
       fi
+      # Compare what's installed HERE against what @dom publishes, rather than
+      # only printing the source version — a bare version tells a consumer
+      # nothing about whether IT is stale. Exit 1 when behind so CI/cron can
+      # gate on it; 0 when current, ahead, or undeterminable (offline).
+      # shellcheck disable=SC1091
+      set +u; source "$HERE/dom-tools.sh"; set -u
+      _dom_version_drift
+      HERE_VER="$(_dom_installed_version || true)"
+      PUB_VER="$(_dom_published_version || true)"
+      if [[ -n "$HERE_VER" && -n "$PUB_VER" && "$(_dom_vercmp "$HERE_VER" "$PUB_VER")" == "-1" ]]; then
+        exit 1
+      fi
+      [[ -n "$HERE_VER" ]] || exit 1   # no .dom/VERSION at all = stale install
       exit 0
     fi
     if [[ -f "$SRC/install.sh" ]]; then
