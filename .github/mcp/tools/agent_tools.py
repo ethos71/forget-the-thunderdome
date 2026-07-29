@@ -14,6 +14,7 @@ shows WHY each paid call happened.
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -50,7 +51,14 @@ if str(_PROJECT_ROOT) not in sys.path:
 # ---------------------------------------------------------------------------
 
 _OLLAMA_BASE_URL = "http://localhost:11434/v1"
+# qwen2.5-coder:7b, not a smaller model. Re-confirmed by the 2026-07-29
+# protocol benchmark: 7b scores 6/6 on the edit suite, llama3.2:3b scores 0/6
+# because it cannot emit a three-part SEARCH/REPLACE block at all — it returns
+# the replacement text with no anchor and no divider. 3b stays the `ask`/adhoc
+# tier, where there is no edit protocol to get wrong. Failure is safe (the
+# parse is rejected and no partial write happens) but it is a wasted call.
 _OLLAMA_DEFAULT = "qwen2.5-coder:7b"
+_EDIT_UNSUITABLE_MODELS = ("llama3.2:3b", "llama3.2:1b")
 
 # Aliases that route to local Ollama
 _OLLAMA_ALIASES: dict[str, str] = {
@@ -373,24 +381,179 @@ def _escalation_reason(local_result: dict) -> str:
         return f"local produced no valid edits ({local_result.get('error', 'error')[:80]})"
     return f"local attempt did not succeed ({status})"
 
+# ---------------------------------------------------------------------------
+# Local edit protocol — SEARCH/REPLACE fences, not JSON (DOM-20260711-5)
+#
+# The 2026-07-11 shape benchmark found that 100% of local-model edit failures
+# were PROTOCOL breaks, not comprehension failures: models emitted non-JSON
+# when the edit content contained quotes or docstrings (one tried to build a
+# string by `+`-concatenating triple-quote fragments), or anchored on a
+# rewritten whole-file blob. Both are artifacts of asking a small model to
+# escape code inside a JSON string.
+#
+# Fences remove escaping from the problem entirely — content is copied
+# verbatim between markers, so quote-heavy edits carry no extra risk. This is
+# the same shape editors like Aider settled on for small models.
+# ---------------------------------------------------------------------------
+
 _SYSTEM_PROMPT = """\
-You are a surgical code editor. Output ONLY a JSON array. No prose, no markdown fences, no explanation.
+You are a surgical code editor. You reply ONLY with SEARCH/REPLACE blocks.
 
-EXAMPLE — adding a docstring to a function:
-Input file contains:
-  def add(a, b):
-      return a + b
+EXAMPLE — task: "rename the variable `n` to `count` everywhere"
 
-Output:
-[{"file": "math.py", "old": "def add(a, b):\n    return a + b", "new": "def add(a, b):\n    \"\"\"Add two numbers.\"\"\"\n    return a + b"}]
+Given counter.py:
+    def tally(items):
+        n = 0
+        for i in items:
+            n += 1
+        return n
+
+All three occurrences are close together, so ONE block covers the whole
+region — every occurrence changed, none missed:
+
+counter.py
+<<<<<<< SEARCH
+    n = 0
+    for i in items:
+        n += 1
+    return n
+=======
+    count = 0
+    for i in items:
+        count += 1
+    return count
+>>>>>>> REPLACE
 
 RULES:
-1. "old" must be an EXACT copy of characters from the file — never empty string
-2. "new" is the replacement for exactly those characters
-3. Minimal change — only touch what is asked
-4. If no change needed: []
-5. Output ONLY the JSON array — nothing before or after it
+1. Copy SEARCH character-for-character from the file, INCLUDING indentation.
+2. A block replaces only its FIRST match. When the changes sit within a few
+   lines of each other, cover them ALL in ONE block spanning that whole
+   region — that is more reliable than several small blocks. Use separate
+   blocks only for changes far apart in the file.
+3. Write code plainly: no JSON, no escaping, no \\n. Quotes and triple-quotes
+   are copied as-is.
+4. Change only what the task asks. Output nothing but blocks.
+5. Rewriting a comment or docstring IS a change — emit a block for it.
+6. "NO CHANGES NEEDED" only if the file already satisfies the task.
 """
+
+# Marker counts vary between models (>>>> vs >>>>>>>), so match 3+ and accept
+# an optional ```fence the model wrapped things in despite being told not to.
+_SR_BLOCK_RE = re.compile(
+    # Filename line. Permissive (models label it "File: x.py", bullet it, or
+    # backtick it) — safe because it must be immediately followed by a SEARCH
+    # marker, which prose never is.
+    r"^[ \t]*(?P<file>[^\n<>|?*]+?)[ \t]*\n"
+    r"[ \t]*<{3,}[ \t]*SEARCH[ \t]*\n"
+    r"(?P<search>.*?)"
+    r"^[ \t]*={3,}[ \t]*\n"
+    r"(?P<replace>.*?)"
+    r"^[ \t]*>{3,}[ \t]*REPLACE[ \t]*$",
+    re.DOTALL | re.MULTILINE,
+)
+
+
+def _apply_edit(content: str, old: str, new: str) -> str | None:
+    """Replace the first occurrence of `old` with `new`. None if not found.
+
+    Falls back to an indent-tolerant match, because the other half of the
+    benchmark's protocol failures were bad anchors: a small model copies the
+    right lines but drops or normalizes the leading whitespace, and an exact
+    match then rejects a perfectly good edit. When the anchor matches ignoring
+    indentation, the file's own indentation wins and the replacement is
+    re-indented by the same delta so the result stays syntactically valid.
+    """
+    if old in content:
+        return content.replace(old, new, 1)
+
+    old_lines = old.split("\n")
+    while old_lines and not old_lines[0].strip():
+        old_lines.pop(0)
+    while old_lines and not old_lines[-1].strip():
+        old_lines.pop()
+    if not old_lines:
+        return None
+
+    lines = content.split("\n")
+    stripped_old = [ln.strip() for ln in old_lines]
+    for i in range(len(lines) - len(old_lines) + 1):
+        window = lines[i:i + len(old_lines)]
+        if [ln.strip() for ln in window] != stripped_old:
+            continue
+        # Indent delta between the file and what the model produced.
+        def _indent(s: str) -> str:
+            return s[: len(s) - len(s.lstrip())]
+        file_indent = _indent(window[0])
+        model_indent = _indent(old_lines[0])
+        new_lines = new.split("\n")
+        if model_indent and all(
+            ln.startswith(model_indent) or not ln.strip() for ln in new_lines
+        ):
+            new_lines = [ln[len(model_indent):] if ln.strip() else ln for ln in new_lines]
+        shifted = [(file_indent + ln) if ln.strip() else ln for ln in new_lines]
+        return "\n".join(lines[:i] + shifted + lines[i + len(old_lines):])
+    return None
+
+
+def _parse_edits(raw: str) -> tuple[list[dict] | None, str | None]:
+    """Parse a model reply into [{file, old, new}, ...].
+
+    Returns (edits, None) on success or (None, error) on failure. An empty
+    list means the model explicitly reported nothing to do.
+
+    Tries SEARCH/REPLACE fences first, then falls back to the legacy JSON
+    array so a model that still answers in JSON — or a consumer pinning an
+    older prompt — keeps working.
+    """
+    text = (raw or "").strip()
+    if not text:
+        return None, "Model returned an empty response"
+
+    # Drop markdown fences the model may have wrapped the whole reply in.
+    if text.startswith("```"):
+        lines = text.split("\n")[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+
+    edits: list[dict] = []
+    for m in _SR_BLOCK_RE.finditer(text):
+        fname = m.group("file").strip().strip("`'\"")
+        # Models sometimes label the line "File: x.py" or bullet it.
+        for prefix in ("file:", "File:", "FILE:", "- ", "* "):
+            if fname.startswith(prefix):
+                fname = fname[len(prefix):].strip()
+        if not fname:
+            continue
+        # Strip the trailing newline the closing marker line contributes.
+        old = m.group("search")
+        new = m.group("replace")
+        if old.endswith("\n"):
+            old = old[:-1]
+        if new.endswith("\n"):
+            new = new[:-1]
+        edits.append({"file": fname, "old": old, "new": new})
+
+    if edits:
+        return edits, None
+
+    # Checked AFTER block parsing, not before: models often restate the rule
+    # text alongside a real edit, and an early check would throw the edit away.
+    if "NO CHANGES NEEDED" in text.upper():
+        return [], None
+
+    # ── Legacy JSON fallback ────────────────────────────────────────────────
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None, "Model reply contained no SEARCH/REPLACE block and was not JSON"
+    if not isinstance(data, list):
+        return None, "Model returned non-list JSON"
+    out: list[dict] = []
+    for e in data:
+        if isinstance(e, dict):
+            out.append({"file": e.get("file", ""), "old": e.get("old", ""), "new": e.get("new", "")})
+    return out, None
 
 _TASK_TEMPLATE = """\
 TASK:
@@ -553,7 +716,12 @@ def delegate_task(
             if not path.exists():
                 return {"status": "error", "error": f"File not found: {rel_path}"}
             content = path.read_text(encoding="utf-8")
-            file_contents_parts.append(f"--- {rel_path} ---\n{content}")
+            # "FILE: x", not "--- x ---". The dashed form reads as a unified-diff
+            # header, and qwen2.5-coder:7b responds to it by declaring the change
+            # already applied ("NO CHANGES NEEDED") — reproduced 2026-07-29:
+            # identical task, identical prompt, only the header differing, gave
+            # 0 edits with dashes and a correct edit with FILE:.
+            file_contents_parts.append(f"FILE: {rel_path}\n{content}")
 
         file_contents = "\n\n".join(file_contents_parts)
         user_message = _TASK_TEMPLATE.format(
@@ -618,27 +786,20 @@ def delegate_task(
 
         raw = response.choices[0].message.content or ""
 
-        # Parse JSON edits
-        # Strip accidental markdown fences if model ignores instructions
-        cleaned = raw.strip()
-        if cleaned.startswith("```"):
-            cleaned = "\n".join(cleaned.split("\n")[1:])
-            if cleaned.endswith("```"):
-                cleaned = cleaned[: cleaned.rfind("```")]
-
-        try:
-            edits: list[dict] = json.loads(cleaned)
-        except json.JSONDecodeError:
+        # Parse SEARCH/REPLACE fences (JSON accepted as a fallback).
+        edits, parse_error = _parse_edits(raw)
+        if parse_error is not None:
+            # Name the likely cause rather than leaving the caller to guess at
+            # a raw dump: the small llama3.2 models fail this way every time.
+            if any(m in model_id for m in _EDIT_UNSUITABLE_MODELS):
+                parse_error += (
+                    f" — {model_id} cannot reliably emit SEARCH/REPLACE blocks"
+                    f" (0/6 on the 2026-07-29 edit benchmark); use"
+                    f" {_OLLAMA_DEFAULT} for edits and keep this model for `ask`"
+                )
             return {
                 "status": "error",
-                "error": "Model returned non-JSON response",
-                "raw_response": raw[:500],
-            }
-
-        if not isinstance(edits, list):
-            return {
-                "status": "error",
-                "error": "Model returned non-list JSON",
+                "error": parse_error,
                 "raw_response": raw[:500],
             }
 
@@ -664,15 +825,29 @@ def delegate_task(
 
             path = _PROJECT_ROOT / rel_path
             if not path.exists():
-                errors.append(f"File not found for edit: {rel_path}")
-                continue
+                # Small models routinely answer with the bare basename
+                # ("retry.py") for a file sent as "bench/retry.py", which used
+                # to fail the whole edit as "File not found". We know exactly
+                # which files were sent, so resolve against those — unambiguous
+                # basenames only, never a guess.
+                cands = [f for f in files if Path(f).name == Path(rel_path).name]
+                if len(cands) == 1:
+                    rel_path = cands[0]
+                    path = _PROJECT_ROOT / rel_path
+                else:
+                    errors.append(
+                        f"File not found for edit: {rel_path}"
+                        + (f" (ambiguous basename across {cands})" if cands else "")
+                    )
+                    continue
 
             content = path.read_text(encoding="utf-8")
-            if old_str not in content:
+            updated = _apply_edit(content, old_str, new_str)
+            if updated is None:
                 errors.append(f"old string not found in {rel_path}: {old_str[:80]!r}...")
                 continue
 
-            path.write_text(content.replace(old_str, new_str, 1), encoding="utf-8")
+            path.write_text(updated, encoding="utf-8")
             applied.append({"file": rel_path, "chars_changed": len(new_str) - len(old_str)})
 
         if errors:
