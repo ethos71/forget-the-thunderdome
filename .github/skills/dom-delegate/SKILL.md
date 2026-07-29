@@ -1,6 +1,6 @@
 ---
 name: dom-delegate
-description: "@dom's task-delegation system. Use when @dom needs to hand work to a subordinate bot (@smartballz, @job, @grof2, @nyx, etc.) — it writes a structured task into that bot's root TODO.md or memory; the bot implements it. @dom NEVER implements. Also use bot-side to read your own delegated tasks (dom intake). Commands: dom delegate/tasks/intake/bots."
+description: "@dom's task-delegation system. Use when @dom needs to hand work to a subordinate bot (@acme, @zeta, etc.) — it writes a structured task into that bot's root TODO.md or memory; the bot implements it. @dom NEVER implements. Also use bot-side to read your own delegated tasks (dom intake). Commands: dom delegate/tasks/intake/bots."
 ---
 
 # dom-delegate
@@ -33,7 +33,7 @@ A machine-parseable, human-readable checkbox under a managed
 ```
 - [ ] `DOM-20260710-1` **(P1)** Merge telemetry preserving deploy_status
       ↳ verify: `dom usage renders + .dom/usage.jsonl grows`
-      ↳ set by @dom 2026-07-10 (owner @smartballz)
+      ↳ set by @dom 2026-07-10 (owner @acme)
 ```
 
 - IDs (`DOM-<date>-<n>`) auto-increment per file per day.

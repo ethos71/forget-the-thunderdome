@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dom-ship — the NON-GHA way to prod (pattern learned from @smartballz's
+# dom-ship — the NON-GHA way to prod (pattern learned from a consumer's
 # bin/deploy-prod). Runs the full policy gate LOCALLY (universal evals + usage
 # cost audit) with ZERO GitHub Actions minutes, logs every run for audit, and
 # reports ready/blocked — so you can verify + ship even when over the monthly
@@ -8,7 +8,7 @@
 #   bin/dom-ship            # run the gate; on green, ready to merge/deploy
 #   bin/dom-ship --check    # read-only: gate result only, no side effects
 #
-# TWO WAYS TO PROD (dom convention, mirrors smartballz):
+# TWO WAYS TO PROD (dom convention):
 #   • NON-GHA (this): bin/dom-ship → merge/deploy locally. 0 Actions minutes.
 #   • GHA (opt-in):   set repo variable GHA_ENABLED=true so workflows run on
 #                     PRs/pushes; unset (default) they SKIP — no minutes, no

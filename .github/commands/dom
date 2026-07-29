@@ -21,8 +21,8 @@
 #   dom help                                this text
 #
 # Repo-specific commands: `dom start`/`dom restart` dispatch to
-# .github/commands/start|restart when the repo provides them (smartballz
-# pattern) — dom itself stays generic.
+# .github/commands/start|restart when the repo provides them — dom itself
+# stays generic.
 
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -123,11 +123,15 @@ case "$cmd" in
       exec "$target" "$@"
     fi
     echo "dom: this repo has no '$cmd' command (.github/commands/$cmd not found)."
-    echo "     Repos with an app ship their own start/restart there (see smartballz)."
+    echo "     Repos with an app ship their own start/restart there."
     exit 1
     ;;
   help|-h|--help)
-    sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    # Print the header block: every line from 2 up to the last comment line
+    # before `set -euo`. Derived, not a hardcoded range — a hardcoded one
+    # silently truncates the help every time a line is added above.
+    _hdr_end=$(( $(grep -n '^set -euo' "${BASH_SOURCE[0]}" | head -1 | cut -d: -f1) - 2 ))
+    sed -n "2,${_hdr_end}p" "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     ;;
   *)
     echo "dom: unknown subcommand '$cmd' — try: dom help"

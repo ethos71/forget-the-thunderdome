@@ -11,7 +11,7 @@ Two checks, both against real content (never exit-code-only):
    shipped template imported `github_mcp.tools` — a package no consumer ever
    had — leaving `dom task` silently dead on every standard install. Parsing
    the repo's own dom-tools.sh (instead of assuming the default) means custom
-   layouts (e.g. smartballz's `src.mcp.tools`) pass on their own terms.
+   layouts (e.g. a `src.mcp.tools` package) pass on their own terms.
    Falls back to the legacy `sbz-tools.sh` for consumers that have not yet
    re-installed across the sbz→dom rename.
 

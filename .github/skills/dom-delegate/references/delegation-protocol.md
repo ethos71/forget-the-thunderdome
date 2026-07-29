@@ -43,14 +43,14 @@ Rules for a well-formed task:
 > Given a cross-repo goal, for EACH affected bot produce the smallest set of
 > self-contained tasks that bot can implement alone. For each task write:
 > the one outcome, the file/area, and how to verify it. Respect each bot's
-> constraints from recon (e.g. smartballz = MERGE not reinstall; clean repos =
+> constraints from recon (e.g. a customized bot = MERGE not reinstall; clean repos =
 > safe reinstall). Emit `dom delegate <bot> "…" --priority Pn --verify "…"`
 > lines. Do NOT write code — only tasks. Prefer TODO.md for sprint work,
 > `--memory` for standing policy the bot must carry across sessions.
 
 Worked example (the token-economy rollout):
 ```bash
-dom delegate smartballz "MERGE dom telemetry into src/mcp/tools/agent_tools.py, preserving deploy_status + src.mcp import" --priority P1 --verify "dom task still runs; dom usage renders; .dom/usage.jsonl grows"
+dom delegate acme "MERGE dom telemetry into src/mcp/tools/agent_tools.py, preserving deploy_status + src.mcp import" --priority P1 --verify "dom task still runs; dom usage renders; .dom/usage.jsonl grows"
 dom delegate job    "Reinstall dom (~/workspace/dom/install.sh) to gain telemetry + dom cmd + dom-usage" --priority P1 --verify "dom usage renders after a dom task call"
 dom delegate grof2  "Reinstall dom to gain telemetry" --priority P1 --verify "dom usage renders"
 dom delegate nyx    "Reinstall dom to gain telemetry" --priority P1 --verify "dom usage renders"

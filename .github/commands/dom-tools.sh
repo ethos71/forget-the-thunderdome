@@ -24,7 +24,7 @@ route() {
 
 # gemini — ask Gemini about the codebase (API-powered, 1M context).
 # OPTIONAL: dom does not ship the gemini wrapper; repos that have one
-# (e.g. smartballz) get the real command, everyone else gets a hint.
+# (some do) get the real command, everyone else gets a hint.
 gemini() {
   if [[ -x "$DOM_TOOLS_DIR/gemini" ]]; then
     poetry --directory /home/dominick/workspace/forget-the-thunderdome run "$DOM_TOOLS_DIR/gemini" "$@"
@@ -77,7 +77,7 @@ PYEOF
 
   # Use the project's poetry env only when it's actually USABLE — a
   # pyproject.toml of bare tool-configs (no [project]/[tool.poetry] name)
-  # makes poetry error out (seen in Grof-2). Plain python3 otherwise
+  # makes poetry error out (seen in the wild). Plain python3 otherwise
   # (agent_tools needs only stdlib + openai).
   if command -v poetry &>/dev/null \
      && poetry --directory /home/dominick/workspace/forget-the-thunderdome env info -p &>/dev/null; then

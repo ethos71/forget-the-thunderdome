@@ -1,6 +1,6 @@
 name: AI PR Review
 
-# GHA-minute saver (pattern from smartballz deploy.yml): both jobs are gated
+# GHA-minute saver (pattern from a production deploy.yml): both jobs are gated
 # on the repo VARIABLE `GHA_ENABLED`. Unset (default) → jobs SKIP: no runner
 # requested, no minutes burned, no over-limit/failure emails. Opt in with
 #   Settings → Secrets and variables → Actions → Variables → GHA_ENABLED=true

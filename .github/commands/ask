@@ -33,7 +33,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --sql)
-      SYSTEM_PROMPT="You are a SQLite expert. The database is SmartBallz (fantasy baseball). Give working SQL only."
+      SYSTEM_PROMPT="You are a SQLite expert working against this repo's database. Give working SQL only."
       shift
       ;;
     --help|-h)

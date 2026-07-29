@@ -150,8 +150,8 @@ route_atomic() {
 }
 
 route_complex() {
-  print_result "@smartballz (Claude Sonnet)" "Multi-file refactor, single-subsystem change" "~\$0.10 per task"
-  print_details "@smartballz" "Ask for clarification → Plan with verification → Implement"
+  print_result "@<bot> (Claude Sonnet)" "Multi-file refactor, single-subsystem change" "~\$0.10 per task"
+  print_details "@<bot>" "Ask for clarification → Plan with verification → Implement"
   echo -e "${BLUE}Examples:${NC}"
   echo "   • 'Refactor authentication across 5 files in the auth subsystem'"
   echo "   • 'Add a new FastAPI route + matching React page'"
@@ -159,8 +159,8 @@ route_complex() {
 }
 
 route_architectural() {
-  print_result "@smartballz orchestrator (Claude Opus)" "Cross-system design, hard debug, deep planning" "EXPENSIVE API (~\$2.00 per task)"
-  print_details "@smartballz" "Use sparingly. Reserve for work no other tier can do."
+  print_result "@<bot> orchestrator (Claude Opus)" "Cross-system design, hard debug, deep planning" "EXPENSIVE API (~\$2.00 per task)"
+  print_details "@<bot>" "Use sparingly. Reserve for work no other tier can do."
   echo -e "${BLUE}Examples:${NC}"
   echo "   • 'Plan a database migration that spans 3 subsystems'"
   echo "   • 'Debug a flaky issue requiring whole-codebase reasoning'"

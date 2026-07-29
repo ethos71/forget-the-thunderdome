@@ -66,7 +66,7 @@ def _find_log(explicit: str | None) -> Path:
 
 def _bot_log(bot: str) -> Path:
     """Resolve ANOTHER bot's usage log via the registry — powers `dom usage --bot X`
-    (e.g. @dom pulling @smartballz's report). Bot repos live under the workspace
+    (e.g. @dom pulling another bot's report). Bot repos live under the workspace
     root: $DOM_WORKSPACE, else the dom repo's parent dir (same as delegate.py)."""
     import json
     here = Path.cwd().resolve()
@@ -345,7 +345,7 @@ def _render(agg: dict, audit: dict, sav: dict, path: Path, since_days) -> tuple[
 def main() -> int:
     ap = argparse.ArgumentParser(description="dom token/cost/latency & Ollama-enforcement report")
     ap.add_argument("--log", help="path to usage.jsonl (default: autodetect .dom/usage.jsonl)")
-    ap.add_argument("--bot", help="report on ANOTHER bot by registry name (e.g. `dom usage --bot smartballz`)")
+    ap.add_argument("--bot", help="report on ANOTHER bot by registry name (@dom only, e.g. `dom usage --bot acme`)")
     ap.add_argument("--since", type=float, metavar="DAYS", help="only count the last N days")
     ap.add_argument("--json", action="store_true", help="emit raw aggregates as JSON")
     ap.add_argument("--md", action="store_true", help="wrap the report in markdown (for saving as a report file)")

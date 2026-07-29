@@ -8,8 +8,8 @@ The one rule for how any bot in this org exposes and runs commands.
 a `--flag`:
 
 ```
-@smartballz --usage        @job --task src/x.py 'fix typo' 'echo ok'
-@dom --update              @nyx --status
+@acme --usage              @zeta --task src/x.py 'fix typo' 'echo ok'
+@dom --update              @acme --status
 ```
 
 **Never a bare `/<command>`.** Bare slash-commands collide with:

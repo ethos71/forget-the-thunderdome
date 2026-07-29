@@ -23,7 +23,7 @@ even via a subagent.** The owning bot implements its own tasks. Reading a bot's
 logs / producing reports is fine; changing a bot's files is a VIOLATION.
 
 > 🚨 2026-07-12: an @dom session violated this — dumped the entire toolkit UNCOMMITTED
-> into @smartballz + created branches/worktrees. The bot had to revert it, clean 31 stale
+> into a bot's repo + created branches/worktrees. The bot had to revert it, clean 31 stale
 > worktrees, and re-install the toolkit itself (committed, prod-verified). **The toolkit was
 > WANTED — the DELIVERY was the violation.** If you ever feel the urge to touch a bot's files,
 > STOP and write it as a `dom delegate` TODO task instead.
@@ -31,7 +31,7 @@ logs / producing reports is fine; changing a bot's files is a VIOLATION.
 ## Command convention (HARD RULE — read first)
 
 **Every bot command is invoked as `@<bot> --<command>`** — the bot (agent),
-then a `--flag`. Examples: `@smartballz --usage`, `@job --task`, `@dom --update`.
+then a `--flag`. Examples: `@acme --usage`, `@zeta --task`, `@dom --update`.
 
 **NEVER a bare `/<command>`.** A bare slash-command collides with Claude
 Code's built-ins (`/usage`, `/init`, `/review`, `/model`, `/help`, `/status`…)
@@ -131,7 +131,7 @@ ARCHITECTURAL→Opus — cheapest capable wins), then relays the result:
 - `dom pull` pulls the recommended local code model (`qwen2.5-coder`).
 
 Every delegated task is metered to `.dom/usage.jsonl` (see `--usage`). This
-replaces the smartballz-era `sbz`/`@sbz` naming with the dom brand; the `sbz`
+replaces the legacy `sbz`/`@sbz` naming with the dom brand; the `sbz`
 shell function stays as a backward-compatible alias.
 
 ## Self-update from the boss (`--update`)

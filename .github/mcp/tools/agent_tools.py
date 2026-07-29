@@ -1,11 +1,15 @@
 """dom MCP agent delegation tools.
 
 Delegates atomic single-file tasks to local Ollama (free) or OpenRouter (paid).
-model="auto" classifies complexity first, then routes the four-tier waterfall:
-  SIMPLE        → ollama/qwen   (free)
-  MEDIUM        → haiku         (~$0.01)
-  COMPLEX       → sonnet        (~$0.10)
-  ARCHITECTURAL → opus          (~$2.00)
+model="auto" classifies complexity first, then runs an ATTEMPT-LOCAL-FIRST
+waterfall — paid tiers are spent on demonstrated need, not on classification:
+  SIMPLE        → local qwen              (free)
+  MEDIUM        → local FIRST → haiku     (escalate only if the local test fails)
+  COMPLEX       → local FIRST → sonnet    (escalate only if the local test fails)
+  ARCHITECTURAL → opus                    (paid — rare, skips the local attempt)
+
+Escalations log a paid usage row with `escalated_from`/`reason` so `dom usage`
+shows WHY each paid call happened.
 """
 
 import json
@@ -135,18 +139,26 @@ def _record_call(
     response,
     purpose: str = "delegation",
     latency_s: float | None = None,
+    escalated_from: str | None = None,
+    reason: str | None = None,
 ) -> None:
     """Extract token usage from an OpenAI-compatible response and log it.
 
     purpose: "delegation" (a real code task), "routing" (the local
     classifier call), or "adhoc" (ask_local Q&A). latency_s is wall-clock
     seconds for the API call — the cost-vs-time half of the /usage report.
+
+    escalated_from/reason: set on a PAID row that only happened because the
+    attempt-local-first auto-router tried a local model first and it failed —
+    `escalated_from` names the local model that was tried, `reason` says WHY
+    it escalated (e.g. "local test failed"). This lets `dom usage` show which
+    paid calls were forced by demonstrated need vs. classification.
     """
     usage = getattr(response, "usage", None)
     prompt_toks = int(getattr(usage, "prompt_tokens", 0) or 0)
     completion_toks = int(getattr(usage, "completion_tokens", 0) or 0)
     total_toks = int(getattr(usage, "total_tokens", prompt_toks + completion_toks) or 0)
-    _log_usage({
+    record = {
         "ts": datetime.now(timezone.utc).isoformat(),
         "purpose": purpose,
         "requested": requested,
@@ -159,7 +171,12 @@ def _record_call(
         "total_tokens": total_toks,
         "latency_s": round(latency_s, 2) if latency_s is not None else None,
         "est_cost_usd": _estimate_cost(model_id, backend, prompt_toks, completion_toks),
-    })
+    }
+    if escalated_from:
+        record["escalated_from"] = escalated_from
+    if reason:
+        record["reason"] = reason
+    _log_usage(record)
 
 
 @contextmanager
@@ -177,7 +194,7 @@ def _abort_logged(
 
     A foreground shell timeout (e.g. a 120s cap) TERMs the process while a
     slow local model is mid-generation; without this the call vanishes from
-    the usage log entirely (@smartballz field report, 2026-07-10). Catches
+    the usage log entirely (consumer field report, 2026-07-10). Catches
     SIGTERM/SIGINT/SIGHUP, writes the row with partial latency, then re-raises
     the signal's default behavior. SIGKILL cannot be caught — those still
     vanish. No-ops safely outside the main thread.
@@ -229,7 +246,7 @@ def _ollama_status() -> tuple[bool, list[str]]:
         return False, []
 
 
-# SHAPE RULE (from @smartballz field data, 2026-07-10): local free-tier models
+# SHAPE RULE (from consumer field data, 2026-07-10): local free-tier models
 # reliably land ONE single-line/single-hunk mechanical edit but fail multi-line
 # prose/comment restructures even when conceptually trivial — so shape, not
 # conceptual difficulty, decides SIMPLE vs MEDIUM.
@@ -312,6 +329,50 @@ def _classify_task(
     }
     return verdict, model_map.get(verdict, "haiku")
 
+
+# File suffixes that mean "code" — routes the local-first attempt to the
+# code-tuned model. Everything else (prose/docs/config-as-text) routes to the
+# larger general model, which handles natural language more reliably.
+_CODE_EXTS: frozenset[str] = frozenset({
+    ".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".rb",
+    ".c", ".h", ".cpp", ".hpp", ".cc", ".cs", ".php", ".swift", ".kt",
+    ".scala", ".sh", ".bash", ".zsh", ".sql", ".pl", ".lua", ".r",
+})
+
+
+def _best_local_model(files: list[str], installed: list[str]) -> str:
+    """Pick the best INSTALLED local model for an attempt-local-first run.
+
+    Code files → `qwen2.5-coder:7b`; non-code (docs/prose) → `qwen2.5:14b`.
+    Falls back through the other local models, then the generic `ollama`
+    alias, so a missing pull never blocks the attempt. Returns an
+    `ollama/<name>` id (or the bare `ollama` alias) for delegate_task.
+    """
+    is_code = any(Path(f).suffix.lower() in _CODE_EXTS for f in files)
+    preferred = (
+        ["qwen2.5-coder:7b", "qwen2.5:14b"] if is_code
+        else ["qwen2.5:14b", "qwen2.5-coder:7b"]
+    )
+    for name in [*preferred, _OLLAMA_DEFAULT, "llama3.1:8b"]:
+        match = next((m for m in installed if m == name or m.startswith(name)), None)
+        if match:
+            return "ollama/" + match
+    return "ollama"
+
+
+def _escalation_reason(local_result: dict) -> str:
+    """Human-readable WHY a local attempt is being escalated to a paid tier."""
+    status = local_result.get("status")
+    if status == "test_failed":
+        return "local test failed"
+    if status == "partial_failure":
+        return "local edits partially failed to apply"
+    if status == "no_changes":
+        return "local produced no valid edits (empty)"
+    if status == "error":
+        return f"local produced no valid edits ({local_result.get('error', 'error')[:80]})"
+    return f"local attempt did not succeed ({status})"
+
 _SYSTEM_PROMPT = """\
 You are a surgical code editor. Output ONLY a JSON array. No prose, no markdown fences, no explanation.
 
@@ -365,12 +426,18 @@ def delegate_task(
 ) -> dict:
     """Delegate an atomic code change to a local or remote model.
 
-    model="auto" (default) classifies complexity first, then routes the
-    four-tier waterfall:
-      SIMPLE        → ollama/qwen (free/local)
-      MEDIUM        → haiku (~$0.01)
-      COMPLEX       → sonnet (~$0.10)
-      ARCHITECTURAL → opus (~$2.00)
+    model="auto" (default) classifies complexity first, then runs an
+    ATTEMPT-LOCAL-FIRST waterfall (the account is being downgraded — local
+    must carry everything it can):
+      SIMPLE        → local qwen (free)
+      MEDIUM        → local FIRST; escalate to haiku only if the local
+                      attempt fails its test / yields no valid edits
+      COMPLEX       → local FIRST; escalate to sonnet on local failure
+      ARCHITECTURAL → opus (paid — rare, skips the local attempt)
+
+    Every escalation logs a paid usage row carrying `escalated_from` (the
+    local model tried) and `reason` (why it escalated), so `dom usage` shows
+    WHY each paid call happened rather than assuming classification == spend.
 
     Args:
         files: Relative paths to file(s) to read and potentially modify.
@@ -394,8 +461,20 @@ def delegate_task(
     if model == "auto":
         complexity, model = _classify_task(change, files, status=(ollama_up, ollama_models))
 
+    # ── Attempt-local-first plan (auto path only) ────────────────────────────
+    # MEDIUM and the FIRST COMPLEX attempt run on the best local model and
+    # escalate to the classified paid tier ONLY on demonstrated failure.
+    # SIMPLE is already local; ARCHITECTURAL (opus) stays paid — it's rare.
+    local_first = False
+    escalation_model: str | None = None
+    if requested_model == "auto" and ollama_up and complexity in ("MEDIUM", "COMPLEX"):
+        local_first = True
+        escalation_model = model  # haiku (MEDIUM) / sonnet (COMPLEX) as classified
+        model = _best_local_model(files, ollama_models)
+
     # Loud fallback — silent paid routing was enforcement gap #2. The log
-    # already records ollama_up:false; surface it to the CALLER too.
+    # already records ollama_up:false; surface it to the CALLER too. (When
+    # Ollama is up, local_first handles MEDIUM/COMPLEX and this stays quiet.)
     fallback_warning: str | None = None
     if requested_model == "auto" and not ollama_up:
         fallback_warning = (
@@ -403,215 +482,277 @@ def delegate_task(
             f"'{model}'. Start `ollama serve` to keep the free tier available."
         )
 
-    # ── Determine backend and model ID ──────────────────────────────────────
-    use_ollama = (
-        model in _OLLAMA_ALIASES
-        or model.startswith("ollama/")
-        or model == "ollama"
-    )
+    def _run_attempt(
+        attempt_model: str,
+        *,
+        want_dry_run: bool = False,
+        escalated_from: str | None = None,
+        reason: str | None = None,
+    ) -> dict:
+        """Resolve one model, (optionally) call it, apply edits, run the test.
 
-    if use_ollama:
-        if model.startswith("ollama/"):
-            model_id = model[len("ollama/"):]
-        else:
-            model_id = _OLLAMA_ALIASES.get(model, _OLLAMA_DEFAULT)
-
-        running, installed = ollama_up, ollama_models
-        if not running:
-            return {
-                "status": "error",
-                "error": "Ollama not running. Start it with: ollama serve",
-                "hint": f"Then pull the model: ollama pull {model_id}",
-            }
-        # Allow partial match (e.g. "qwen2.5-coder:7b" matches "qwen2.5-coder:7b-q4_K_M")
-        if not any(model_id.split(":")[0] in m for m in installed):
-            # Auto-fallback to llama3.1:8b (general LLM — works for simple edits,
-        # unreliable on Python syntax like triple-quotes). Run `dom pull` for best results.
-            if any("llama3.1" in m for m in installed):
-                model_id = "llama3.1:8b"
-                # caller will see model_id changed — warn via dry_run or result
-            else:
-                return {
-                    "status": "error",
-                    "error": f"Model '{model_id}' not installed locally.",
-                    "hint": "Run: dom pull  (installs qwen2.5-coder:7b, recommended for code)",
-                    "installed": installed,
-                }
-        backend = "ollama"
-        client = OpenAI(base_url=_OLLAMA_BASE_URL, api_key="ollama")
-    else:
-        model_id = _OPENROUTER_ALIASES.get(model, model)
-        env = _load_env()
-        api_key = env.get("OPENROUTER_API_KEY") or os.environ.get("OPENROUTER_API_KEY")
-        if not api_key:
-            return {"status": "error", "error": "OPENROUTER_API_KEY not found in .env"}
-        backend = "openrouter"
-        client = OpenAI(
-            base_url="https://openrouter.ai/api/v1",
-            api_key=api_key,
-            default_headers={"X-Title": "dom MCP"},
+        Returns the same result dict the function has always returned. When
+        `escalated_from`/`reason` are set the paid usage row is tagged so
+        `dom usage` can attribute the spend to a failed local attempt.
+        """
+        # ── Determine backend and model ID ──────────────────────────────────
+        use_ollama = (
+            attempt_model in _OLLAMA_ALIASES
+            or attempt_model.startswith("ollama/")
+            or attempt_model == "ollama"
         )
 
-    # ── Read file contents ───────────────────────────────────────────────────
-    file_contents_parts: list[str] = []
-    for rel_path in files:
-        path = _PROJECT_ROOT / rel_path
-        if not path.exists():
-            return {"status": "error", "error": f"File not found: {rel_path}"}
-        content = path.read_text(encoding="utf-8")
-        file_contents_parts.append(f"--- {rel_path} ---\n{content}")
+        if use_ollama:
+            if attempt_model.startswith("ollama/"):
+                model_id = attempt_model[len("ollama/"):]
+            else:
+                model_id = _OLLAMA_ALIASES.get(attempt_model, _OLLAMA_DEFAULT)
 
-    file_contents = "\n\n".join(file_contents_parts)
-    user_message = _TASK_TEMPLATE.format(
-        change=change,
-        file_contents=file_contents,
-        test=test,
-    )
-
-    if dry_run:
-        return {
-            "status": "dry_run",
-            **({"warning": fallback_warning} if fallback_warning else {}),
-            "complexity": complexity,
-            "model": model_id,
-            "backend": backend,
-            "files": files,
-            "change": change,
-            "test": test,
-            "prompt_chars": len(user_message),
-            "cost": (
-                "FREE" if backend == "ollama"
-                else "~$0.01" if "haiku" in model_id
-                else "~$2.00" if "opus" in model_id
-                else "~$0.10"  # sonnet / default OpenRouter paid
-            ),
-        }
-
-    # ── Call model ───────────────────────────────────────────────────────────
-    t0 = time.monotonic()
-    try:
-        with _abort_logged(
-            requested=requested_model, model_id=model_id, backend=backend,
-            complexity=complexity, ollama_up=ollama_up, purpose="delegation", t0=t0,
-        ):
-            response = client.chat.completions.create(
-                model=model_id,
-                messages=[
-                    {"role": "system", "content": _SYSTEM_PROMPT},
-                    {"role": "user", "content": user_message},
-                ],
-                temperature=0,
-                max_tokens=4096,
+            running, installed = ollama_up, ollama_models
+            if not running:
+                return {
+                    "status": "error",
+                    "error": "Ollama not running. Start it with: ollama serve",
+                    "hint": f"Then pull the model: ollama pull {model_id}",
+                }
+            # Allow partial match (e.g. "qwen2.5-coder:7b" matches "qwen2.5-coder:7b-q4_K_M")
+            if not any(model_id.split(":")[0] in m for m in installed):
+                # Auto-fallback to llama3.1:8b (general LLM — works for simple edits,
+            # unreliable on Python syntax like triple-quotes). Run `dom pull` for best results.
+                if any("llama3.1" in m for m in installed):
+                    model_id = "llama3.1:8b"
+                    # caller will see model_id changed — warn via dry_run or result
+                else:
+                    return {
+                        "status": "error",
+                        "error": f"Model '{model_id}' not installed locally.",
+                        "hint": "Run: dom pull  (installs qwen2.5-coder:7b, recommended for code)",
+                        "installed": installed,
+                    }
+            backend = "ollama"
+            client = OpenAI(base_url=_OLLAMA_BASE_URL, api_key="ollama")
+        else:
+            model_id = _OPENROUTER_ALIASES.get(attempt_model, attempt_model)
+            env = _load_env()
+            api_key = env.get("OPENROUTER_API_KEY") or os.environ.get("OPENROUTER_API_KEY")
+            if not api_key:
+                return {"status": "error", "error": "OPENROUTER_API_KEY not found in .env"}
+            backend = "openrouter"
+            client = OpenAI(
+                base_url="https://openrouter.ai/api/v1",
+                api_key=api_key,
+                # Derived from the repo — a hardcoded title reports every
+                # consumer's OpenRouter spend under one other project's name.
+                default_headers={"X-Title": f"{_PROJECT_ROOT.name} MCP (dom)"},
             )
-    except Exception as e:
-        return {"status": "error", "error": f"{backend} API error: {e}"}
 
-    # Record token usage the moment the call succeeds — before any edit-parsing
-    # can bail out — so `/usage` sees every real token that hit a model.
-    _record_call(
-        requested=requested_model,
-        model_id=model_id,
-        backend=backend,
-        complexity=complexity,
-        ollama_up=ollama_up,
-        response=response,
-        purpose="delegation",
-        latency_s=time.monotonic() - t0,
-    )
+        # ── Read file contents ──────────────────────────────────────────────
+        file_contents_parts: list[str] = []
+        for rel_path in files:
+            path = _PROJECT_ROOT / rel_path
+            if not path.exists():
+                return {"status": "error", "error": f"File not found: {rel_path}"}
+            content = path.read_text(encoding="utf-8")
+            file_contents_parts.append(f"--- {rel_path} ---\n{content}")
 
-    raw = response.choices[0].message.content or ""
+        file_contents = "\n\n".join(file_contents_parts)
+        user_message = _TASK_TEMPLATE.format(
+            change=change,
+            file_contents=file_contents,
+            test=test,
+        )
 
-    # Parse JSON edits
-    # Strip accidental markdown fences if model ignores instructions
-    cleaned = raw.strip()
-    if cleaned.startswith("```"):
-        cleaned = "\n".join(cleaned.split("\n")[1:])
-        if cleaned.endswith("```"):
-            cleaned = cleaned[: cleaned.rfind("```")]
+        if want_dry_run:
+            return {
+                "status": "dry_run",
+                **({"warning": fallback_warning} if fallback_warning else {}),
+                **({"local_first": True, "escalation_model": _OPENROUTER_ALIASES.get(escalation_model, escalation_model)} if local_first else {}),
+                "complexity": complexity,
+                "model": model_id,
+                "backend": backend,
+                "files": files,
+                "change": change,
+                "test": test,
+                "prompt_chars": len(user_message),
+                "cost": (
+                    "FREE" if backend == "ollama"
+                    else "~$0.01" if "haiku" in model_id
+                    else "~$2.00" if "opus" in model_id
+                    else "~$0.10"  # sonnet / default OpenRouter paid
+                ),
+            }
 
-    try:
-        edits: list[dict] = json.loads(cleaned)
-    except json.JSONDecodeError:
+        # ── Call model ──────────────────────────────────────────────────────
+        t0 = time.monotonic()
+        try:
+            with _abort_logged(
+                requested=requested_model, model_id=model_id, backend=backend,
+                complexity=complexity, ollama_up=ollama_up, purpose="delegation", t0=t0,
+            ):
+                response = client.chat.completions.create(
+                    model=model_id,
+                    messages=[
+                        {"role": "system", "content": _SYSTEM_PROMPT},
+                        {"role": "user", "content": user_message},
+                    ],
+                    temperature=0,
+                    max_tokens=4096,
+                )
+        except Exception as e:
+            return {"status": "error", "error": f"{backend} API error: {e}"}
+
+        # Record token usage the moment the call succeeds — before any edit-parsing
+        # can bail out — so `/usage` sees every real token that hit a model.
+        _record_call(
+            requested=requested_model,
+            model_id=model_id,
+            backend=backend,
+            complexity=complexity,
+            ollama_up=ollama_up,
+            response=response,
+            purpose="delegation",
+            latency_s=time.monotonic() - t0,
+            escalated_from=escalated_from,
+            reason=reason,
+        )
+
+        raw = response.choices[0].message.content or ""
+
+        # Parse JSON edits
+        # Strip accidental markdown fences if model ignores instructions
+        cleaned = raw.strip()
+        if cleaned.startswith("```"):
+            cleaned = "\n".join(cleaned.split("\n")[1:])
+            if cleaned.endswith("```"):
+                cleaned = cleaned[: cleaned.rfind("```")]
+
+        try:
+            edits: list[dict] = json.loads(cleaned)
+        except json.JSONDecodeError:
+            return {
+                "status": "error",
+                "error": "Model returned non-JSON response",
+                "raw_response": raw[:500],
+            }
+
+        if not isinstance(edits, list):
+            return {
+                "status": "error",
+                "error": "Model returned non-list JSON",
+                "raw_response": raw[:500],
+            }
+
+        if len(edits) == 0:
+            return {
+                "status": "no_changes",
+                "model": model_id,
+                "message": "Model determined no changes were needed.",
+            }
+
+        # Apply edits
+        applied: list[dict] = []
+        errors: list[str] = []
+
+        for edit in edits:
+            rel_path = edit.get("file", "")
+            old_str = edit.get("old", "")
+            new_str = edit.get("new", "")
+
+            if not rel_path or not old_str:
+                errors.append(f"Malformed edit (empty 'old'): {json.dumps(edit)[:120]}")
+                continue
+
+            path = _PROJECT_ROOT / rel_path
+            if not path.exists():
+                errors.append(f"File not found for edit: {rel_path}")
+                continue
+
+            content = path.read_text(encoding="utf-8")
+            if old_str not in content:
+                errors.append(f"old string not found in {rel_path}: {old_str[:80]!r}...")
+                continue
+
+            path.write_text(content.replace(old_str, new_str, 1), encoding="utf-8")
+            applied.append({"file": rel_path, "chars_changed": len(new_str) - len(old_str)})
+
+        if errors:
+            return {
+                "status": "partial_failure",
+                **({"warning": fallback_warning} if fallback_warning else {}),
+                "complexity": complexity,
+                "model": model_id,
+                "backend": backend,
+                "edits_applied": applied,
+                "errors": errors,
+            }
+
+        # ── Run test ────────────────────────────────────────────────────────
+        test_result = subprocess.run(
+            test,
+            shell=True,  # nosec B602 — test cmd is operator/agent-provided by design
+            cwd=str(_PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        test_passed = test_result.returncode == 0
+        test_output = (test_result.stdout + test_result.stderr).strip()
+
         return {
-            "status": "error",
-            "error": "Model returned non-JSON response",
-            "raw_response": raw[:500],
-        }
-
-    if not isinstance(edits, list):
-        return {
-            "status": "error",
-            "error": "Model returned non-list JSON",
-            "raw_response": raw[:500],
-        }
-
-    if len(edits) == 0:
-        return {
-            "status": "no_changes",
-            "model": model_id,
-            "message": "Model determined no changes were needed.",
-        }
-
-    # Apply edits
-    applied: list[dict] = []
-    errors: list[str] = []
-
-    for edit in edits:
-        rel_path = edit.get("file", "")
-        old_str = edit.get("old", "")
-        new_str = edit.get("new", "")
-
-        if not rel_path or not old_str:
-            errors.append(f"Malformed edit (empty 'old'): {json.dumps(edit)[:120]}")
-            continue
-
-        path = _PROJECT_ROOT / rel_path
-        if not path.exists():
-            errors.append(f"File not found for edit: {rel_path}")
-            continue
-
-        content = path.read_text(encoding="utf-8")
-        if old_str not in content:
-            errors.append(f"old string not found in {rel_path}: {old_str[:80]!r}...")
-            continue
-
-        path.write_text(content.replace(old_str, new_str, 1), encoding="utf-8")
-        applied.append({"file": rel_path, "chars_changed": len(new_str) - len(old_str)})
-
-    if errors:
-        return {
-            "status": "partial_failure",
+            "status": "success" if test_passed else "test_failed",
             **({"warning": fallback_warning} if fallback_warning else {}),
             "complexity": complexity,
             "model": model_id,
             "backend": backend,
             "edits_applied": applied,
-            "errors": errors,
+            "test_passed": test_passed,
+            "test_returncode": test_result.returncode,
+            "test_output": test_output[:1000],
         }
 
-    # ── Run test ─────────────────────────────────────────────────────────────
-    test_result = subprocess.run(
-        test,
-        shell=True,  # nosec B602 — test cmd is operator/agent-provided by design
-        cwd=str(_PROJECT_ROOT),
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    test_passed = test_result.returncode == 0
-    test_output = (test_result.stdout + test_result.stderr).strip()
+    # ── dry_run: report the FIRST attempt's plan (local, when local-first) ────
+    if dry_run:
+        return _run_attempt(model, want_dry_run=True)
 
-    return {
-        "status": "success" if test_passed else "test_failed",
-        **({"warning": fallback_warning} if fallback_warning else {}),
-        "complexity": complexity,
-        "model": model_id,
-        "backend": backend,
-        "edits_applied": applied,
-        "test_passed": test_passed,
-        "test_returncode": test_result.returncode,
-        "test_output": test_output[:1000],
+    # ── Single-attempt paths: SIMPLE, ARCHITECTURAL, explicit model ──────────
+    if not local_first:
+        return _run_attempt(model)
+
+    # ── Attempt-local-first: try local, escalate to paid only on failure ─────
+    # Snapshot the files so a failed (or partial) local edit is rolled back
+    # before the paid model sees the tree — it must edit the ORIGINAL content.
+    snapshot: dict[str, str] = {}
+    for rel_path in files:
+        p = _PROJECT_ROOT / rel_path
+        if p.exists():
+            snapshot[rel_path] = p.read_text(encoding="utf-8")
+
+    local_result = _run_attempt(model)
+    if local_result.get("status") == "success":
+        return local_result
+
+    # Local attempt failed — roll back any partial edits, then escalate.
+    for rel_path, original in snapshot.items():
+        (_PROJECT_ROOT / rel_path).write_text(original, encoding="utf-8")
+
+    reason = _escalation_reason(local_result)
+    local_model_id = model[len("ollama/"):] if model.startswith("ollama/") else model
+    escalated = _run_attempt(
+        escalation_model, escalated_from=local_model_id, reason=reason,
+    )
+    # Surface the local-first story to the caller alongside the paid result.
+    escalated["escalated_from"] = local_model_id
+    escalation_note = f"local '{local_model_id}' failed ({reason}) — escalated to paid"
+    escalated["escalation_reason"] = reason
+    escalated["local_attempt"] = {
+        "model": local_model_id,
+        "status": local_result.get("status"),
     }
+    existing_warning = escalated.get("warning")
+    escalated["warning"] = (
+        f"{existing_warning} {escalation_note}" if existing_warning else escalation_note
+    )
+    return escalated
 
 
 def ask_local(
@@ -716,20 +857,35 @@ def get_context() -> dict:
     except Exception:
         pass  # silent-ok: best-effort — must not break the caller
 
-    # Memory index
+    # Memory index. The per-project agent-memory path is DERIVED from this
+    # repo's own location, never hardcoded — a hardcoded one sends every
+    # consumer to some other project's memory (and names it in the process).
     try:
         memory_index = _PROJECT_ROOT / "docs" / "robots" / "MEMORY.md"
+        if not memory_index.exists():
+            slug = str(_PROJECT_ROOT).replace("/", "-")
+            memory_index = Path.home() / ".claude" / "projects" / slug / "memory" / "MEMORY.md"
         if memory_index.exists():
             result["memory_index"] = memory_index.read_text(encoding="utf-8")[:1500]
     except Exception:
         pass  # silent-ok: best-effort — must not break the caller
 
-    # Static constants (avoids reading CLAUDE.md every session). Generic for this
-    # repo — the toolkit's default get_context() ships another project's specifics;
-    # keep only what applies here so nothing foreign lands in a public tree.
-    result["constants"] = {
-        "db_path": "data/job_tracker.db",
-    }
+    # Static constants (avoids reading CLAUDE.md every session).
+    #
+    # dom ships NOTHING project-specific here. A project that wants its own
+    # constants in the snapshot drops a .dom/context.json — which is gitignored
+    # runtime data, so a project's ports, db paths, and domain objects never
+    # travel to another consumer through the toolkit.
+    constants: dict = {"repo": _PROJECT_ROOT.name}
+    try:
+        ctx = _PROJECT_ROOT / ".dom" / "context.json"
+        if ctx.exists():
+            extra = json.loads(ctx.read_text(encoding="utf-8"))
+            if isinstance(extra, dict):
+                constants.update(extra)
+    except Exception:
+        pass  # silent-ok: a malformed override must not break session bootstrap
+    result["constants"] = constants
 
     # Tool reference location
     result["tool_reference"] = ".github/mcp/TOOL_REFERENCE.md"

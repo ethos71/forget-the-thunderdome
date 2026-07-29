@@ -104,7 +104,7 @@ docs/robots/
 **Why this is non-negotiable:** fresh AI sessions orient by reading
 `docs/robots/MEMORY.md` first. Moving it under `docs/` or renaming
 breaks the contract for every agent that consumes the project. This
-is the rule [[feedback_smartballz_md_at_root]]-style — a load-bearing
+is the rule — a load-bearing
 file path that's also a load-bearing convention.
 
 Enforced by `.github/evals/skills/test_memory_architecture.py`

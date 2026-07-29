@@ -57,7 +57,7 @@ ship-ready, they land here.
 ## Related Skills
 
 - (none yet — dom currently ships exactly one skill of its own; consumer
-  projects like smartballz layer dozens more)
+  mature projects layer dozens more)
 
 ## Hard Rules
 

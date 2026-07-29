@@ -3,7 +3,7 @@
 labeled task→tier fixtures at ≥90%.
 
 Rule pinned: docs/routing-guide.md four-tier waterfall + the DOM-6 shape rule
-(2026-07-10 smartballz teach-back, dom TODO `DOM-20260710-6`): SIMPLE is ONE
+(2026-07-10 consumer teach-back, dom TODO `DOM-20260710-6`): SIMPLE is ONE
 single-line/single-hunk mechanical change; ANY multi-line prose/comment
 restructure is MEDIUM even when conceptually trivial; single-file work is
 never COMPLEX. A drifting classifier silently changes spend — SIMPLE→MEDIUM

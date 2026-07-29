@@ -39,12 +39,12 @@ dom usage --since 7        # last 7 days only
 dom usage --json           # machine-readable aggregates (for CI/dashboards)
 dom usage --md             # markdown-wrapped, for saving as a report file
 dom usage --log PATH       # point at a specific usage.jsonl
-dom usage --bot smartballz # ANOTHER bot's report (resolves via .github/dom-bots.json)
+dom usage --bot acme       # ANOTHER bot's report (@dom only; resolves via its roster)
 # equivalent direct path: .github/skills/dom-usage/scripts/usage.sh
 ```
 
 `--bot <name>` lets @dom pull any registered bot's report without leaving its
-own repo — e.g. `@dom --usage smartballz` → `dom usage --bot smartballz`. It
+own repo — e.g. `@dom --usage acme` → `dom usage --bot acme`. It
 reads that bot's `.dom/usage.jsonl` under the workspace root (`$DOM_WORKSPACE`
 or the dom repo's parent dir); reading a log never modifies the bot's repo.
 
