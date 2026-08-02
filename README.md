@@ -1,6 +1,6 @@
 # forget-the-thunderdome
 
-**Job hunting beyond Thunderdome.**
+**No dome. No gauntlet. Just doors with humans on the other side.**
 
 Two hundred candidates enter, one leaves — and the fight is LeetCode puzzles and AI
 screeners instead of anything resembling engineering. Forget the Thunderdome. This
