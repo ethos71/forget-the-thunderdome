@@ -16,14 +16,16 @@ bot follows when it picks up @dom tasks.
 - `scripts/delegate.sh` — thin wrapper (used by the `dom` command).
 - `references/delegation-protocol.md` — schema, lifecycle, decomposition prompt.
 - `references/bot-intake.md` — paste-ready bot-side intake instruction.
-- Registry: `.github/dom-bots.json` (name → dir/todo/memory/owner/status).
+- Registry: the dom-repo-only roster .github/dom-bots.json (name →
+  dir/todo/memory/owner/status) — never installed into consumers, so it's
+  never backtick-referenced here as a resolvable path.
 
 ## Quick start
 ```bash
 dom bots                                           # roster
 dom delegate job "Reinstall dom for telemetry" --priority P1 --verify "dom usage renders"
 dom tasks                                          # counts across bots
-dom intake job                                     # job's open @dom tasks
+dom intake <bot>                                   # that bot's open @dom tasks
 ```
 
 Bot repos resolve under `$DOM_WORKSPACE` (else the dom repo's parent dir).

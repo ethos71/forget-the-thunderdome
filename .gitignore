@@ -23,3 +23,6 @@ venv/
 
 # @dom private roster — never ship into this PUBLIC repo (Decision A)
 .github/dom-bots.json
+
+!.dom/prompts
+!.dom/prompts/*

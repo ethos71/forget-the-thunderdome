@@ -5,11 +5,11 @@ section and `docs/robots/MEMORY.md`, not repeated here.
 
 ## Open
 
-- [ ] Calendar: native Google / Microsoft OAuth adapters (local ICS export ships today)
-- [ ] Microsoft Graph email: end-to-end verification + token refresh/backoff (provider
+- [ ] **(Model: sonnet)** Calendar: native Google / Microsoft OAuth adapters (local ICS export ships today)
+- [ ] **(Model: sonnet)** Microsoft Graph email: end-to-end verification + token refresh/backoff (provider
       is scaffolded; needs an Azure app registration to exercise — see
       `docs/providers/microsoft-graph-setup.md`)
-- [ ] Package the desktop launcher into signed per-OS installers (PyInstaller/CI)
+- [ ] **(Model: sonnet)** Package the desktop launcher into signed per-OS installers (PyInstaller/CI)
 
 ## 📋 @dom delegated tasks
 

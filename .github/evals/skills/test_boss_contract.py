@@ -22,6 +22,15 @@ A bot that fails (3) has published its siblings. Treat it as a ship-block,
 not a warning.
 """
 
+# fmt: off
+# ^ Deliberate, and load-bearing. This file is vendored into consumer repos and
+#   hash-pinned in MANIFEST.sha256, so a consumer's own formatter rewriting it
+#   breaks test_toolkit_smoke's freshness check on the very commit that installs
+#   it (a consumer, 2026-08-31). No single formatting is stable across configs —
+#   verified 2026-09-02, an 88-formatted file is not clean at 100 or 120 — so the
+#   file opts out of formatting entirely rather than chasing one line length.
+
+
 import json
 import re
 import sys
@@ -133,6 +142,46 @@ def check_no_leak() -> list[str]:
     return issues
 
 
+
+def _shipped_files() -> list[Path]:
+    """Every file install.sh copies into a consumer (dom's own repo only)."""
+    installer = PROJECT_ROOT / "install.sh"
+    listing = PROJECT_ROOT / ".claude" / "skills" / "FILES"
+    rels = set(re.findall(r'download "([^"]+)"', installer.read_text(encoding="utf-8", errors="ignore")))
+    if listing.is_file():
+        rels |= {".claude/skills/" + ln.split(" ", 1)[1] for ln in listing.read_text(encoding="utf-8").splitlines() if " " in ln}
+    rels.discard(".github/dom-bots.json")  # only ever copied when dom installs into itself
+    return [PROJECT_ROOT / r for r in sorted(rels) if (PROJECT_ROOT / r).is_file()]
+
+
+def check_shipped_no_leak() -> list[str]:
+    """Added 2026-09-26: the leak rule covered BOSS.md only, and dom's
+    shipped comments had quietly accumulated ~20 sibling bot names, bound
+    for a PUBLIC consumer. Runs only
+    where the roster exists (dom itself). Short roster keys are checked
+    only in @-owner form so common words don't false-positive."""
+    if not ROSTER.exists() or not (PROJECT_ROOT / "install.sh").is_file():
+        return []
+    data = json.loads(ROSTER.read_text(encoding="utf-8", errors="ignore"))
+    pats = set()
+    for group in ("bots", "archived", "retired", "not_owned"):
+        section = data.get(group) or {}
+        for key, val in (section.items() if isinstance(section, dict) else []):
+            if key.startswith("_") or key == "dom":
+                continue
+            pats.add(rf"@{re.escape(key)}\b")
+            for n in (key, val.get("dir") if isinstance(val, dict) else None):
+                if isinstance(n, str) and len(n) >= 6 and n != PROJECT_ROOT.name:
+                    pats.add(rf"(?<![\w-]){re.escape(n)}(?![\w-])")
+    rx = re.compile("|".join(sorted(pats)), re.IGNORECASE)
+    issues = []
+    for f in _shipped_files():
+        for i, line in enumerate(f.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+            m = rx.search(line)
+            if m:
+                issues.append(f"{f.relative_to(PROJECT_ROOT)}:{i} ships sibling name {m.group(0)!r} to consumers (some are PUBLIC)")
+    return issues
+
 def main() -> int:
     print("=" * 60)
     print("boss-contract eval — chain of command is readable and leak-free")
@@ -143,6 +192,7 @@ def main() -> int:
         ("shape", check_shape()),
         ("tracked in git", check_tracked()),
         ("no roster leak", check_no_leak()),
+        ("no roster leak in shipped files", check_shipped_no_leak()),
     ):
         if issues:
             failed = True

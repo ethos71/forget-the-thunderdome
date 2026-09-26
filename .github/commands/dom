@@ -4,21 +4,34 @@
 # One entry point for every dom tool, so consumers don't grow N loose
 # commands and nothing collides with Claude Code built-ins (/usage etc).
 #
-#   dom usage [--since N] [--json] [--md]   token/cost/latency report + Ollama audit
-#   dom report [--since N]                  save usage report to docs/usage-reports/<date>.md
-#   dom status                              AI team readiness (toolkit drift/ollama/route/keys)
-#   dom task <file> 'change' ['test']       delegate an atomic code task (auto-routed)
-#   dom pull                                pull the recommended local code model
-#   dom ask 'question'                      free local Q&A (Ollama)
-#   dom route [task-type]                   which tier should handle a task
-#   dom delegate <bot> "task" [opts]        @dom: write a task into a bot's TODO/memory
-#   dom tasks [<bot>]                       open/done delegated-task counts across bots
-#   dom intake [<bot>]                      a bot's own open @dom tasks (bot-side)
-#   dom bots                                @dom's bot roster
-#   dom update [--check]                    refresh this repo's toolkit from @dom (the boss)
-#                                           --check exits 1 when stale, so cron/CI can gate
-#   dom start | dom restart                 repo's app lifecycle (if the repo ships them)
-#   dom help                                this text
+# ACTIONS-PROMPTS-UNIFY (TODO.md, 2026-08-31): this header IS the action
+# registry — a `kind: action` capability, discovered here rather than as a
+# hand-authored .github/prompts/*.md file (that would just recreate the
+# registry-vs-code drift gen_manifest.py's whole design exists to avoid).
+# Each entry below is exactly one line, machine-parseable as
+# `^#\s+dom\s+(\S.*?)\s+::\s+(.+)$` — group 1 is the invoke syntax
+# (what `dom prompt <name>` will one day print for an action instead of a
+# prompt body), group 2 is the description. Keep every entry on one line;
+# a continuation line that doesn't match the pattern is prose, not a
+# second entry — fold detail into the same line instead (see `dom update`
+# below, which used to wrap and no longer does).
+#
+#   dom usage [--since N] [--json] [--md]  ::  token/cost/latency report + Ollama audit
+#   dom report [--since N]  ::  save usage report to docs/usage-reports/<date>.md
+#   dom status  ::  AI team readiness (toolkit drift/ollama/route/keys)
+#   dom task <file> 'change' ['test']  ::  delegate an atomic code task (auto-routed)
+#   dom pull  ::  pull the recommended local code model
+#   dom ask 'question'  ::  free local Q&A (Ollama)
+#   dom route [task-type]  ::  which tier should handle a task
+#   dom delegate <bot> "task" [opts]  ::  @dom: write a task into a bot's TODO/memory
+#   dom tasks [<bot>]  ::  open/done delegated-task counts across bots
+#   dom intake [<bot>]  ::  a bot's own open @dom tasks (bot-side)
+#   dom bots  ::  @dom's bot roster
+#   dom fleet [--json] [--md]  ::  per-bot version drift + task age + rule-compliance in one view
+#   dom prompt [name]  ::  list standard+local prompts, or print one's body
+#   dom update [--check]  ::  refresh this repo's toolkit from @dom (the boss); --check exits 1 when stale, so cron/CI can gate
+#   dom start | dom restart  ::  repo's app lifecycle (if the repo ships them)
+#   dom help  ::  this text
 #
 # Repo-specific commands: `dom start`/`dom restart` dispatch to
 # .github/commands/start|restart when the repo provides them — dom itself
@@ -33,13 +46,57 @@ shift || true
 
 case "$cmd" in
   usage|--usage)
-    exec "$ROOT/.github/skills/dom-usage/scripts/usage.sh" "$@"
+    # Two pipes, one command. usage.sh reads .dom/usage.jsonl (delegated
+    # calls). bin/session-usage.py reads the Claude Code transcripts — the
+    # interactive sessions, which is where nearly all real spend lives and
+    # which the delegation log cannot see.
+    #
+    # session-usage.py now ships to every bot, but SCOPED: its default
+    # `--scope self` reads only this repo's own transcript directory. The
+    # directory NAMES under ~/.claude/projects are themselves a list of every
+    # project on the host, so an unscoped consumer copy would leak the same
+    # way the roster did before DOM-20260713-4. Only @dom — the boss, which
+    # already holds the roster — passes `--scope all` for the fleet-wide view.
+    SESSION_USAGE="$ROOT/bin/session-usage.py"
+    SESSION_SCOPE=()
+    if grep -q '^DOM_VERSION=' "$ROOT/install.sh" 2>/dev/null; then
+      SESSION_SCOPE=(--scope all)
+    fi
+    if [[ ! -x "$SESSION_USAGE" ]]; then
+      exec "$ROOT/.github/skills/dom-usage/scripts/usage.sh" "$@"
+    fi
+    # --json must stay machine-readable, so a second block is never appended.
+    for a in "$@"; do
+      [[ "$a" == "--json" ]] && exec "$ROOT/.github/skills/dom-usage/scripts/usage.sh" "$@"
+    done
+    # Preserve usage.sh's exit code — 1 on an enforcement violation is what
+    # CI gates on, and swallowing it would turn the gate green forever.
+    rc=0
+    "$ROOT/.github/skills/dom-usage/scripts/usage.sh" "$@" || rc=$?
+    # Forward only the flags both reports share (--md, --since N); anything
+    # else is usage.sh-specific and would just error the second command.
+    session_args=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --md)    session_args+=(--md) ;;
+        --since) [[ -n "${2:-}" ]] && { session_args+=(--since "$2"); shift; } ;;
+      esac
+      shift
+    done
+    "$SESSION_USAGE" "${SESSION_SCOPE[@]+"${SESSION_SCOPE[@]}"}" \
+      "${session_args[@]+"${session_args[@]}"}" || true
+    exit "$rc"
     ;;
   report)
     # Write the markdown usage report to docs/usage-reports/<date>.md
     mkdir -p "$ROOT/docs/usage-reports"
     OUT="$ROOT/docs/usage-reports/$(date +%Y-%m-%d).md"
-    "$ROOT/.github/skills/dom-usage/scripts/usage.sh" --md "$@" > "$OUT"
+    # Route through `dom usage` rather than usage.sh directly, so the saved
+    # report carries BOTH pipes. A report that only shows the delegation log
+    # records ~3% of real consumption and reads as if that were all of it.
+    # `|| true`: usage.sh exits 1 on an enforcement violation, and a violation
+    # is precisely when the report is most worth writing.
+    "${BASH_SOURCE[0]}" usage --md "$@" > "$OUT" || true
     echo "wrote $OUT"
     ;;
   delegate)
@@ -54,6 +111,78 @@ case "$cmd" in
     ;;
   bots)
     exec "$ROOT/.github/skills/dom-delegate/scripts/delegate.sh" bots
+    ;;
+  fleet)
+    exec "$ROOT/.github/skills/dom-delegate/scripts/delegate.sh" fleet "$@"
+    ;;
+  prompt)
+    # .dom/prompts/ (bot-local) is checked before .github/prompts/ (standard
+    # library) — a local prompt of the same name overrides the shipped one.
+    # ACTIONS-PROMPTS-UNIFY (TODO.md, 2026-08-31, item 3): this verb also
+    # lists/prints `kind: action` capabilities — dom's own subcommands +
+    # agent_tools.py's 3 MCP tools, via dom-actions.py (see that file for
+    # why AST-parsed, not imported). Prompt lookup is tried FIRST — actions
+    # only apply once no prompt file matches the name — since a prompt file
+    # is the more specific, hand-authored artifact.
+    LOCAL_DIR="$ROOT/.dom/prompts"
+    STD_DIR="$ROOT/.github/prompts"
+    ACTIONS_PY="$HERE/dom-actions.py"
+    name="${1:-}"
+    if [[ -z "$name" ]]; then
+      echo "Standard prompts (.github/prompts/), kind: prompt:"
+      for f in "$STD_DIR"/*.md; do
+        [[ -f "$f" && "$(basename "$f")" != "README.md" ]] || continue
+        base="$(basename "$f" .md)"
+        desc="$(grep -m1 '^description:' "$f" | sed 's/^description:\s*//')"
+        printf '  %-24s %s\n' "$base" "$desc"
+      done
+      _local_prompts=()
+      if [[ -d "$LOCAL_DIR" ]]; then
+        for f in "$LOCAL_DIR"/*.md; do
+          [[ -f "$f" && "$(basename "$f")" != "README.md" ]] && _local_prompts+=("$f")
+        done
+      fi
+      if (( ${#_local_prompts[@]} )); then
+        echo "Local prompts (.dom/prompts/), kind: prompt:"
+        for f in "${_local_prompts[@]}"; do
+          base="$(basename "$f" .md)"
+          desc="$(grep -m1 '^description:' "$f" | sed 's/^description:\s*//')"
+          printf '  %-24s %s\n' "$base" "$desc"
+        done
+      fi
+      if [[ -f "$ACTIONS_PY" ]]; then
+        echo "Actions (dom subcommands + MCP tools), kind: action:"
+        while IFS=$'\t' read -r aname _ adesc; do
+          [[ -n "$aname" ]] && printf '  %-24s %s\n' "$aname" "$adesc"
+        done < <(python3 "$ACTIONS_PY" "$ROOT" 2>/dev/null)
+      fi
+      echo "Run: dom prompt <name>   (a prompt's body, or an action's invoke syntax)"
+      exit 0
+    fi
+    for dir in "$LOCAL_DIR" "$STD_DIR"; do
+      target="$dir/$name.md"
+      if [[ -f "$target" ]]; then
+        # Body only: strip the frontmatter block, print the rest.
+        awk 'BEGIN{fm=0} /^---$/{fm++; next} fm>=2{print}' "$target"
+        exit 0
+      fi
+    done
+    if [[ -f "$ACTIONS_PY" ]]; then
+      # No `when:` printed for actions, on purpose — an action is always
+      # available on demand (deterministic, no LLM judgment call about
+      # whether now is the right moment), unlike a prompt, whose whole
+      # point is signaling when it's the right thing to run.
+      while IFS=$'\t' read -r aname ainvoke adesc; do
+        if [[ "$aname" == "$name" ]]; then
+          echo "kind: action"
+          echo "description: $adesc"
+          echo "invoke: $ainvoke"
+          exit 0
+        fi
+      done < <(python3 "$ACTIONS_PY" "$ROOT" 2>/dev/null)
+    fi
+    echo "dom: no prompt or action named '$name' — try: dom prompt"
+    exit 1
     ;;
   update)
     # Self-update from @dom (the boss / source of truth): re-run dom's

@@ -14,7 +14,10 @@ defer to it.
 ```
 <project>/.github/evals/
 ├── README.md
-├── run_all.py                — top-level runner; exit 0 = all green/skipped
+├── run_all.py                — project-local runner; exit 0 = all green/skipped
+│                               (installed once as an empty skeleton, then
+│                               yours — `install.sh` never overwrites it, and
+│                               a project with no local evals may not have one)
 ├── ai/                       — LLM behavior (hallucination, refusal, citation)
 ├── tools/                    — MCP tool output contracts
 ├── skills/                   — Skill/orchestration rules + skill-shape + memory-arch
@@ -84,8 +87,9 @@ treats each subfolder as a discoverable skill. Without README +
 references, the router has nothing to surface and the skill rots into
 a SKILL.md-only stub.
 
-Enforced by `.github/evals/skills/test_skill_shape.py` (template in
-this repo at `templates/evals/skills/test_skill_shape.py`).
+Enforced by `.github/evals/skills/test_skill_shape.py` — shipped
+pre-installed and overwritten on every update, so read it there rather
+than looking for a template of it.
 
 **Exempt list:** pure router skills with no scripts of their own
 (typically `help`). Keep this exempt list tiny — every exemption is
@@ -107,8 +111,8 @@ breaks the contract for every agent that consumes the project. This
 is the rule — a load-bearing
 file path that's also a load-bearing convention.
 
-Enforced by `.github/evals/skills/test_memory_architecture.py`
-(template at `templates/evals/skills/test_memory_architecture.py`).
+Enforced by `.github/evals/skills/test_memory_architecture.py` — also
+shipped pre-installed, same as every other universal eval.
 
 The eval requires:
 - `docs/robots/README.md` exists and references `MEMORY.md`
@@ -137,7 +141,12 @@ five shippable categories above, do this first:
    local conventions.
 2. **Look for an existing eval** in the relevant bucket. If one exists,
    extend it. If not, write one — in the same change as the behavior.
-3. **Run `python .github/evals/run_all.py`** before reporting done.
+3. **Run the gate** —
+   `.github/skills/eval-enforcement/scripts/check-policy.sh` — before
+   reporting done. It runs the universal evals, the skip-safe ones, and
+   `run_all.py` if this project has one. Running `run_all.py` alone
+   proves only the project-local suites; running nothing at all because
+   `run_all.py` isn't there is the mistake to avoid.
 4. **If an eval fails on existing data**, surface that as a real
    finding — don't loosen the eval to make it pass.
 5. **Adding or modifying a skill?** Run
@@ -152,8 +161,12 @@ five shippable categories above, do this first:
    skips cleanly when the oracle is missing, passes silently otherwise.
 4. Sample real data, don't generate fresh — the cost of a slow eval
    is that it stops getting run.
-5. Put it in `.github/evals/<bucket>/test_<name>.py` and register it
-   in `run_all.py`.
+5. Put it in `.github/evals/<bucket>/test_<name>.py`, then register it
+   where this project actually runs evals: in `run_all.py`'s `SUITES` if
+   the project has one, otherwise as a line in `check-policy.sh`. An
+   eval nothing invokes is not a gate.
 
-If you want a starting point, `templates/evals/` in this repo has
-skeleton files for each bucket.
+If you want a starting point, `.github/skills/bootstrap/templates/` has
+skeletons (`test_example_tool.py.template`, `run_all.py.template`,
+`evals-readme.template.md`) — there is no top-level `templates/`
+directory; starter files live with the thing they bootstrap.

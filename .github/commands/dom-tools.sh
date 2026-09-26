@@ -27,7 +27,7 @@ route() {
 # (some do) get the real command, everyone else gets a hint.
 gemini() {
   if [[ -x "$DOM_TOOLS_DIR/gemini" ]]; then
-    poetry --directory /home/dominick/workspace/forget-the-thunderdome run "$DOM_TOOLS_DIR/gemini" "$@"
+    poetry --directory /tmp/claude-1000/-home-dominick-workspace-dom/6d808e94-4da8-46a9-95af-99234af62152/scratchpad/wt/forget-the-thunderdome run "$DOM_TOOLS_DIR/gemini" "$@"
   else
     echo "gemini: not installed in this repo (optional — dom doesn't ship it)."
     echo "  Free large-codebase reads: paste files into https://aistudio.google.com"
@@ -61,8 +61,8 @@ _dom_task() {
 
   task_py=$(cat <<PYEOF
 import sys
-sys.path.insert(0, '/home/dominick/workspace/forget-the-thunderdome/.github/mcp')
-sys.path.insert(0, '/home/dominick/workspace/forget-the-thunderdome')
+sys.path.insert(0, '/tmp/claude-1000/-home-dominick-workspace-dom/6d808e94-4da8-46a9-95af-99234af62152/scratchpad/wt/forget-the-thunderdome/.github/mcp')
+sys.path.insert(0, '/tmp/claude-1000/-home-dominick-workspace-dom/6d808e94-4da8-46a9-95af-99234af62152/scratchpad/wt/forget-the-thunderdome')
 from tools.agent_tools import delegate_task
 result = delegate_task(
     files=["$file"],
@@ -80,8 +80,8 @@ PYEOF
   # makes poetry error out (seen in the wild). Plain python3 otherwise
   # (agent_tools needs only stdlib + openai).
   if command -v poetry &>/dev/null \
-     && poetry --directory /home/dominick/workspace/forget-the-thunderdome env info -p &>/dev/null; then
-    poetry --directory /home/dominick/workspace/forget-the-thunderdome run python -c "$task_py"
+     && poetry --directory /tmp/claude-1000/-home-dominick-workspace-dom/6d808e94-4da8-46a9-95af-99234af62152/scratchpad/wt/forget-the-thunderdome env info -p &>/dev/null; then
+    poetry --directory /tmp/claude-1000/-home-dominick-workspace-dom/6d808e94-4da8-46a9-95af-99234af62152/scratchpad/wt/forget-the-thunderdome run python -c "$task_py"
   else
     python3 -c "$task_py"
   fi
@@ -229,7 +229,7 @@ _dom_status() {
     fi
   else
     local api_key
-    api_key=$(grep OPENROUTER_API_KEY /home/dominick/workspace/forget-the-thunderdome/.env 2>/dev/null | cut -d= -f2-)
+    api_key=$(grep OPENROUTER_API_KEY /tmp/claude-1000/-home-dominick-workspace-dom/6d808e94-4da8-46a9-95af-99234af62152/scratchpad/wt/forget-the-thunderdome/.env 2>/dev/null | cut -d= -f2-)
     if [[ -n "$api_key" ]]; then
       echo "  ⚠️  dom task     → Ollama offline, fallback: Haiku via OpenRouter"
       echo "     Tip: ollama serve  (to enable free local)"

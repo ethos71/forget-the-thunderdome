@@ -18,8 +18,21 @@ Two checks, both against real content (never exit-code-only):
 2. **Universal-eval freshness.** Every eval listed in `MANIFEST.sha256`
    (shipped by install.sh, regenerated in dom via `gen_manifest.py`) must
    exist and hash-match. Catches silent drift: consumers found 2026-07-10
-   with 0/3 or 2/3 evals present, others carrying stale versions.
+   with 0/3 or 2/3 evals present, others carrying stale versions. It also
+   requires each listed file to carry a `# fmt: off` marker, because the
+   commonest cause of a STALE report is not drift at all — it's the
+   consumer's own formatter rewriting a vendored file during the dom-update
+   commit (a consumer, 2026-08-31).
 """
+
+# fmt: off
+# ^ Deliberate, and load-bearing. This file is vendored into consumer repos and
+#   hash-pinned in MANIFEST.sha256, so a consumer's own formatter rewriting it
+#   breaks test_toolkit_smoke's freshness check on the very commit that installs
+#   it (a consumer, 2026-08-31). No single formatting is stable across configs —
+#   verified 2026-09-02, an 88-formatted file is not clean at 100 or 120 — so the
+#   file opts out of formatting entirely rather than chasing one line length.
+
 
 import hashlib
 import re
@@ -98,6 +111,19 @@ def check_delegate_import() -> list[str]:
     return []
 
 
+def _fmt_off(path: Path) -> bool:
+    """True when the file opts out of formatting.
+
+    `# fmt: off` must sit alone on its line — ruff and black both match the
+    comment exactly, so a trailing explanation on the same line silently does
+    nothing. The explanation goes on the lines after it.
+    """
+    return any(
+        line.strip() == "# fmt: off"
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+    )
+
+
 def check_manifest() -> list[str]:
     """Every eval in MANIFEST.sha256 exists and hash-matches. Return issues."""
     if not MANIFEST.exists():
@@ -121,6 +147,18 @@ def check_manifest() -> list[str]:
         got = hashlib.sha256(path.read_bytes()).hexdigest()
         if got != want_hash:
             issues.append(f"universal eval STALE: {name} differs from shipped version (rerun install.sh)")
+            if not _fmt_off(path):
+                issues.append(
+                    f"  ↳ {name} also lacks the `# fmt: off` marker — if a local formatter "
+                    "rewrote it, that is why; restore the shipped bytes and report upstream"
+                )
+        elif not _fmt_off(path):
+            # Hash still matches, so nothing is broken YET — but this file is one
+            # consumer-side `ruff format` away from the failure above.
+            issues.append(
+                f"universal eval UNPROTECTED: {name} has no `# fmt: off` marker; a consumer's "
+                "formatter will rewrite it and break this very check (add the marker in dom)"
+            )
     if entries == 0:
         issues.append("MANIFEST.sha256 lists no evals — regenerate with gen_manifest.py")
     return issues

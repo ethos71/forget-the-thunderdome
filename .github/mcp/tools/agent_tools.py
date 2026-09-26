@@ -97,13 +97,15 @@ _OPENROUTER_ALIASES: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 # First substring match wins — keep specific keys before generic ones.
-# Live-verified 2026-07-10 (opus-4.5+ is $5/$25, NOT the old $15/$75).
+# Live-verified 2026-07-10 (opus-4.5+ is $5/$25, NOT the old $15/$75);
+# llama-3.3-70b re-verified 2026-08-31 (was $0.10/$0.32, >2x stale vs
+# live $0.71/$0.71 per check-rates.py / bin/dom-weekly).
 _OPENROUTER_RATES: dict[str, tuple[float, float]] = {
     "claude-sonnet-5": (2.0, 10.0),
     "claude-opus": (5.0, 25.0),
     "claude-sonnet": (3.0, 15.0),
     "claude-haiku": (1.0, 5.0),
-    "llama-3.3-70b": (0.10, 0.32),
+    "llama-3.3-70b": (0.71, 0.71),
     "gemini-2.5-flash-lite": (0.10, 0.40),
 }
 
@@ -185,6 +187,78 @@ def _record_call(
     if reason:
         record["reason"] = reason
     _log_usage(record)
+
+
+def _escalation_capture_path() -> Path | None:
+    """Where to append escalation training rows, or None when capture is off.
+
+    OFF BY DEFAULT and opt-in via DOM_CAPTURE=1. This writes the task prompt
+    and both models' raw output — i.e. slices of the repo's source — to disk.
+    That is exactly the class of data DOM-20260713-4 was about: fine on @dom's
+    own box, not something to switch on inside every consumer, several of
+    which are public. `.dom/*` is gitignored (only BOSS.md + VERSION are
+    unignored), so a captured file cannot be committed by accident.
+    """
+    if os.environ.get("DOM_CAPTURE") != "1":
+        return None
+    override = os.environ.get("DOM_CAPTURE_LOG")
+    if override:
+        return Path(override)
+    return _PROJECT_ROOT / ".dom" / "escalations.jsonl"
+
+
+def _record_escalation(
+    *,
+    change: str,
+    files: list,
+    test: str,
+    local_model: str,
+    paid_model: str,
+    reason: str,
+    local_capture: dict,
+    paid_capture: dict,
+    paid_result: dict,
+) -> None:
+    """Append one (task → failed local → accepted paid) row.
+
+    This is the flywheel: every escalation is a labeled example where a local
+    model got it wrong and a paid model got it right, in this repo's own
+    conventions, already graded by a real test command. It is the training
+    data for making the next local attempt succeed.
+
+    Only rows where the paid attempt actually PASSED ITS TEST are written —
+    an escalation that also failed teaches nothing except a harder task, and
+    training on it would teach the local model to reproduce a wrong answer.
+    """
+    path = _escalation_capture_path()
+    if path is None:
+        return
+    if paid_result.get("status") != "success" or not paid_result.get("test_passed"):
+        return
+    row = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "repo": _PROJECT_ROOT.name,
+        "task": {"change": change, "files": list(files), "test": test},
+        "prompt": local_capture.get("prompt"),
+        "local": {
+            "model": local_model,
+            "raw": local_capture.get("raw"),
+            "failure_reason": reason,
+        },
+        "paid": {
+            "model": paid_model,
+            "raw": paid_capture.get("raw"),
+            "test_passed": True,
+        },
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+    except OSError:
+        # Capture is an optional side channel — never fail a real delegation
+        # because the training log could not be written.
+        pass
 
 
 @contextmanager
@@ -651,6 +725,7 @@ def delegate_task(
         want_dry_run: bool = False,
         escalated_from: str | None = None,
         reason: str | None = None,
+        capture: dict | None = None,
     ) -> dict:
         """Resolve one model, (optionally) call it, apply edits, run the test.
 
@@ -729,6 +804,8 @@ def delegate_task(
             file_contents=file_contents,
             test=test,
         )
+        if capture is not None:
+            capture["prompt"] = user_message
 
         if want_dry_run:
             return {
@@ -785,6 +862,10 @@ def delegate_task(
         )
 
         raw = response.choices[0].message.content or ""
+        if capture is not None:
+            # Stash before parsing: the most valuable training rows are the
+            # ones where parsing FAILED, and those return early below.
+            capture["raw"] = raw
 
         # Parse SEARCH/REPLACE fences (JSON accepted as a fallback).
         edits, parse_error = _parse_edits(raw)
@@ -902,7 +983,8 @@ def delegate_task(
         if p.exists():
             snapshot[rel_path] = p.read_text(encoding="utf-8")
 
-    local_result = _run_attempt(model)
+    local_capture: dict = {}
+    local_result = _run_attempt(model, capture=local_capture)
     if local_result.get("status") == "success":
         return local_result
 
@@ -912,8 +994,21 @@ def delegate_task(
 
     reason = _escalation_reason(local_result)
     local_model_id = model[len("ollama/"):] if model.startswith("ollama/") else model
+    paid_capture: dict = {}
     escalated = _run_attempt(
         escalation_model, escalated_from=local_model_id, reason=reason,
+        capture=paid_capture,
+    )
+    _record_escalation(
+        change=change,
+        files=files,
+        test=test,
+        local_model=local_model_id,
+        paid_model=escalated.get("model", escalation_model),
+        reason=reason,
+        local_capture=local_capture,
+        paid_capture=paid_capture,
+        paid_result=escalated,
     )
     # Surface the local-first story to the caller alongside the paid result.
     escalated["escalated_from"] = local_model_id

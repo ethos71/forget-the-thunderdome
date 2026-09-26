@@ -110,6 +110,23 @@ Major decisions and the reasoning behind them. Update on milestones.
 
 ---
 
+## 🚫 Mistakes & Guardrails
+
+Hard nevers. Each one cost something once; the date says when.
+
+- 🚫 **Never edit `.claude/skills/`'s vendored skills here** (superpowers +
+  `aidlc`). `dom --update` wipes and re-copies them. Change them in dom. See
+  `.claude/skills/VENDORED.md`. (2026-09-26)
+- 🚫 **Never install the AI-DLC v2 engine** (`aidlc` binary, Bun hooks,
+  `CLAUDE_CODE_USE_BEDROCK` in `.claude/settings.json`). On 2026-09-20 it
+  took a sibling bot down: no AWS account, no Bedrock. AI-DLC **v1** is the
+  `aidlc` skill, which is rules only. `test_vendored_skills.py` fails on the
+  engine. (2026-09-26)
+- 🚫 **Never let a dom re-install silently replace `.mcp.json.example`**:
+  FTT's version (3 servers + dom-agent) is the source of truth. See Gotchas.
+
+---
+
 ## Cross-references
 
 - Eval policy: `docs/eval-policy.md`

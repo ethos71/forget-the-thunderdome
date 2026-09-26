@@ -20,6 +20,8 @@ Runs the real shell functions — no reimplementation of the comparison here,
 or the eval would pass while the shipped code is broken.
 """
 
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -62,10 +64,22 @@ def check_vercmp() -> list[str]:
 
 
 def check_drift_states() -> list[str]:
-    """Drive _dom_version_drift through each real state, reading its output."""
+    """Drive _dom_version_drift through each real state, reading its output.
+
+    install.sh only exists in the dom SOURCE repo — every consumer installs
+    it, but does not ship it (it's the installer, not an installed file).
+    Found live 2026-08-31 via a consumer's install report: this crashed the
+    whole check-policy section in every consumer with an unhandled
+    FileNotFoundError. Skip this leg gracefully there; _dom_vercmp itself
+    (check_vercmp, below) needs no install.sh and still runs everywhere.
+    """
     issues = []
+    install_sh = PROJECT_ROOT / "install.sh"
+    if not install_sh.exists():
+        print("  ⚠️  drift-states: install.sh not present (consumer repo) — skipping this leg")
+        return []
     published = ""
-    for line in (PROJECT_ROOT / "install.sh").read_text(encoding="utf-8").splitlines():
+    for line in install_sh.read_text(encoding="utf-8").splitlines():
         if line.startswith("DOM_VERSION="):
             published = line.split('"')[1]
             break
@@ -133,6 +147,85 @@ def check_drift_states() -> list[str]:
     return issues
 
 
+def check_no_install_sh_present() -> list[str]:
+    """Regression: install.sh only ever exists in the dom SOURCE repo. Every
+    consumer runs this eval without one — found live 2026-08-31 via
+    a consumer's install report, which crashed with FileNotFoundError."""
+    if os.environ.get("DOM_SKIP_RECURSIVE_CHECK"):
+        return []  # this IS the copy spawned below — don't copy-and-spawn again
+    issues = []
+    with tempfile.TemporaryDirectory() as td:
+        fake = Path(td) / "consumerbot"
+        (fake / ".github" / "evals" / "tools").mkdir(parents=True)
+        (fake / ".github" / "commands").mkdir(parents=True)
+        shutil.copy(__file__, fake / ".github" / "evals" / "tools" / "test_version_drift.py")
+        for f in ("dom", "dom-tools.sh"):
+            shutil.copy(PROJECT_ROOT / ".github" / "commands" / f, fake / ".github" / "commands" / f)
+        # deliberately no install.sh at fake/ — that's the consumer shape
+        result = subprocess.run(
+            [sys.executable, str(fake / ".github" / "evals" / "tools" / "test_version_drift.py")],
+            capture_output=True, text=True, timeout=30,
+            env={**os.environ, "DOM_SKIP_RECURSIVE_CHECK": "1"},
+        )
+        if result.returncode != 0:
+            issues.append(f"eval exited {result.returncode} with no install.sh present: {result.stderr}")
+        if "skipping this leg" not in result.stdout:
+            issues.append(f"missing-install.sh case did not print the skip line: {result.stdout!r}")
+    return issues
+
+
+def check_self_install() -> list[str]:
+    """Regression: dom must not drift against ITSELF, and a self-install must
+    not bake a local path into the template every consumer downloads.
+
+    Both broke on 2026-09-02. `install.sh` aborted under `set -e` on its first
+    self-copy (`cp x x`), so dom's own `.dom/VERSION` — the file `dom fleet`
+    reads — sat 22 days behind dom's own DOM_VERSION constant, reporting dom as
+    the stalest bot in its own fleet. Fixing that exposed the second one: an
+    unguarded self-install rewrites `DOM_PROJECT_DIR` in dom-tools.sh with an
+    absolute local path, and that file is the source every consumer installs.
+
+    Skip-safe: only the dom source repo has install.sh, exactly like
+    check_no_install_sh_present above.
+    """
+    install_sh = PROJECT_ROOT / "install.sh"
+    version_file = PROJECT_ROOT / ".dom" / "VERSION"
+    if not install_sh.exists():
+        return []  # a consumer — nothing to self-install from
+
+    issues = []
+    m = re.search(r'^DOM_VERSION="([^"]+)"', install_sh.read_text(), re.MULTILINE)
+    if not m:
+        return ['install.sh has no DOM_VERSION="…" constant']
+    constant = m.group(1)
+
+    if version_file.exists():
+        got = ""
+        for line in version_file.read_text().splitlines():
+            if line.startswith("dom_version="):
+                got = line.split("=", 1)[1].strip()
+        if got != constant:
+            issues.append(
+                f".dom/VERSION says {got or '(none)'} but install.sh ships {constant} — "
+                "dom is stale against itself; re-run ./install.sh here"
+            )
+    else:
+        issues.append(".dom/VERSION missing in the dom source repo — run ./install.sh here")
+
+    tools = PROJECT_ROOT / ".github" / "commands" / "dom-tools.sh"
+    if tools.exists():
+        text = tools.read_text()
+        if "DOM_PROJECT_DIR" not in text:
+            issues.append(
+                "dom-tools.sh has no DOM_PROJECT_DIR placeholder left — a self-install "
+                "substituted it, and this file is what every consumer downloads"
+            )
+        baked = [ln.strip() for ln in text.splitlines() if str(PROJECT_ROOT) in ln]
+        if baked:
+            issues.append(f"dom-tools.sh has an absolute local path baked in: {baked[0][:70]}")
+    return issues
+
+
 def main() -> int:
     print("=" * 64)
     print("version-drift eval — dom status knows when a bot is stale")
@@ -150,6 +243,8 @@ def main() -> int:
     for label, issues in (
         (f"version comparison ({len(VERCMP_CASES)} cases)", check_vercmp()),
         ("drift states + --check exit codes", check_drift_states()),
+        ("no install.sh present (consumer shape)", check_no_install_sh_present()),
+        ("self-install hygiene (dom vs itself)", check_self_install()),
     ):
         if issues:
             failed = True

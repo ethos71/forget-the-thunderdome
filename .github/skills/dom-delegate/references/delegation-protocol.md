@@ -44,9 +44,12 @@ Rules for a well-formed task:
 > self-contained tasks that bot can implement alone. For each task write:
 > the one outcome, the file/area, and how to verify it. Respect each bot's
 > constraints from recon (e.g. a customized bot = MERGE not reinstall; clean repos =
-> safe reinstall). Emit `dom delegate <bot> "…" --priority Pn --verify "…"`
-> lines. Do NOT write code — only tasks. Prefer TODO.md for sprint work,
-> `--memory` for standing policy the bot must carry across sessions.
+> safe reinstall). Emit `dom delegate <bot> "…" --model <tier> --priority Pn
+> --verify "…"` lines (`--model` is required for a TODO.md task; the tier
+> gets stamped into the line so the bot's own `test_todo_model_tier.py`
+> passes on receipt instead of failing on arrival). Do NOT write code — only
+> tasks. Prefer TODO.md for sprint work, `--memory` for standing policy the
+> bot must carry across sessions (no `--model` needed there).
 
 Worked example (the token-economy rollout):
 ```bash

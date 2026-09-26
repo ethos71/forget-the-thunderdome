@@ -19,8 +19,12 @@ Answers four questions for any project that delegates work through dom's
    latency, expressed as dollars saved per extra minute waited.
 
 ## Where the data comes from
-`delegate_task` and `ask_local` (`.github/mcp/tools/agent_tools.py`) append
-one JSON line per **real model call** to `.dom/usage.jsonl`: model, backend
+`delegate_task` and `ask_local` (in the installed agent_tools.py, wherever
+install.sh put it — the layout differs per repo, which is why no directory
+path is named or backticked here: a path that resolves in one consumer is
+a dead reference in the next, and this line has broken a consumer's
+doc-references gate twice) append one JSON line per **real
+model call** to `.dom/usage.jsonl`: model, backend
 (`ollama` = free / `openrouter` = paid), purpose
 (`delegation`/`routing`/`adhoc`), the classifier's complexity verdict,
 whether Ollama was up, token counts, latency, and estimated USD cost.
@@ -62,12 +66,32 @@ Log location is autodetected: `--log` > `$DOM_USAGE_LOG` > the nearest
   it. Investigate the offending call (a forced `model=` override, or a
   classifier that mislabeled the task).
 
+## Two pipes, and the small one is not the bill
+
+`dom usage` prints **both** meters, because for most of dom's life it printed
+only the first one and that number was ~3% of real consumption:
+
+| Pipe | Source | What it covers |
+|---|---|---|
+| Delegations | `.dom/usage.jsonl` | Calls routed through `dom task` / `delegate_task` / `ask_local` — the tier dom exists to keep cheap |
+| Sessions | `~/.claude/projects/*/*.jsonl` via `bin/session-usage.py` | Interactive Claude Code sessions — where nearly all real spend lives |
+
+The session ledger reads only **this repo's own** transcripts by default
+(`--scope self`). The directory names under `~/.claude/projects` are a list of
+every project on the host, so an unscoped copy would leak the same way the
+roster did before `DOM-20260713-4`. Only `@dom` itself passes `--scope all`.
+
+Session figures are **list rates, not an invoice**. On a subscription this is
+the quota being spent. Every call is bucketed by (project, model, month), so a
+project's dollar figure uses the model mix that project actually had — this is
+what `dom fleet`'s `$/wk` column reads. Parsed rows are cached in
+`.dom/sessions-cache.json` behind a byte cursor, so a repeat run is under a
+second instead of ~12; `--no-cache` forces a full rescan, and
+`test_session_ledger.py` pins the two against each other.
+
 ## What this skill does NOT do
-- It does not meter Claude Code's own orchestrator tokens (this session) —
-  use Claude Code's built-in `/usage` for that (which is why this command is
-  `dom usage`, not `/usage`). It meters the **delegated** tier — the models
-  `dom task`/`delegate_task`/`ask_local` call on your behalf. That's the tier dom
-  exists to keep cheap.
+- The session figures are **consumption at list rates**, not a bill. Claude
+  Code's built-in `/usage` is the authority on your actual plan usage.
 - OpenRouter costs are **estimates** from a rate table in `agent_tools.py`
   (`_OPENROUTER_RATES`, USD per 1M tokens). Edit it to match your plan; token
   counts are exact.

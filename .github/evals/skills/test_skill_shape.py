@@ -13,6 +13,15 @@ under `templates/`. SKILL.md + README.md are still required. Keep
 this list tiny — every exemption is technical debt.
 """
 
+# fmt: off
+# ^ Deliberate, and load-bearing. This file is vendored into consumer repos and
+#   hash-pinned in MANIFEST.sha256, so a consumer's own formatter rewriting it
+#   breaks test_toolkit_smoke's freshness check on the very commit that installs
+#   it (a consumer, 2026-08-31). No single formatting is stable across configs —
+#   verified 2026-09-02, an 88-formatted file is not clean at 100 or 120 — so the
+#   file opts out of formatting entirely rather than chasing one line length.
+
+
 import re
 import sys
 from pathlib import Path

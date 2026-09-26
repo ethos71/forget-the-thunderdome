@@ -17,12 +17,24 @@ Rules under test
 2. `docs/robots/README.md` exists and references MEMORY.md.
 3. `docs/robots/MEMORY.md` exists and contains all three tier markers
    (🔴 short-term, 🟡 mid-term, 🟢 long-term).
-4. `MEMORY.md` "Last Updated:" line is within the last 30 days
+4. `MEMORY.md` also contains a Mistakes & Guardrails marker (🛑 or 🚫) —
+   a bare substring check, same style as the tier markers. A memory file
+   with no record of what NOT to repeat is a gap, not a style choice.
+5. `MEMORY.md` "Last Updated:" line is within the last 30 days
    (warning, not failure — staleness is real but not always a regression).
 
 Skips if `docs/robots/` is missing AND the project is new — the
 existence of `.github/skills/` signals an established project.
 """
+
+# fmt: off
+# ^ Deliberate, and load-bearing. This file is vendored into consumer repos and
+#   hash-pinned in MANIFEST.sha256, so a consumer's own formatter rewriting it
+#   breaks test_toolkit_smoke's freshness check on the very commit that installs
+#   it (a consumer, 2026-08-31). No single formatting is stable across configs —
+#   verified 2026-09-02, an 88-formatted file is not clean at 100 or 120 — so the
+#   file opts out of formatting entirely rather than chasing one line length.
+
 
 import re
 import sys
@@ -73,6 +85,12 @@ def main() -> int:
             print(f"  ✗ {failures[-1]}")
         else:
             print(f"  ✓ MEMORY.md has {marker} {name} tier")
+
+    if "🛑" not in text and "🚫" not in text:
+        failures.append("MEMORY.md missing a Mistakes & Guardrails marker (🛑 or 🚫)")
+        print(f"  ✗ {failures[-1]}")
+    else:
+        print("  ✓ MEMORY.md has a Mistakes & Guardrails section")
 
     # Staleness: warn, don't fail.
     m = re.search(r"Last Updated:\s*\**\s*(\d{4}-\d{2}-\d{2})", text)

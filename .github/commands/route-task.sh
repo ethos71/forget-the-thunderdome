@@ -130,8 +130,12 @@ route_atomic() {
   print_result "dom task (auto-routed: Ollama → Haiku → Sonnet → Opus)" "Single-file tasks, atomic scope" "FREE if simple, ~\$0.01 if medium"
   print_details "dom task" "dom task <file> <change> [test] — auto-classifies complexity and picks cheapest model"
   echo -e "${BLUE}Examples:${NC}"
-  echo "   dom task src/api/routes/auth.py 'Rename port to server_port' 'echo ok'"
-  echo "   dom task src/react_app/src/pages/WaiversPage.tsx 'Add buy-low badge' 'npm run build --prefix src/react_app'"
+  # Examples name only files dom itself installs, so they resolve in EVERY
+  # consumer. Invented paths (src/pages/WaiversPage.tsx → ExamplePage.tsx)
+  # broke doc-reference gates twice; a third generic-looking placeholder
+  # would just move the dead path again.
+  echo "   dom task README.md 'Fix the typo in the install section' 'echo ok'"
+  echo "   dom task .github/commands/dom-tools.sh 'Add a --version flag' 'bash -n .github/commands/dom-tools.sh'"
   echo
   echo -e "${BLUE}How routing works (model=auto, four-tier waterfall):${NC}"
   echo "   SIMPLE        → Ollama/qwen   (free, local)  — rename, typo, constant change"
