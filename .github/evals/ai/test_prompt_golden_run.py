@@ -10,8 +10,12 @@ perfect frontmatter shape, own a golden scenario, and still have been reworded
 into something that no longer produces the behavior the scenario pins.
 
 Opt-in by construction, exactly like `test_classifier_calibration.py`:
-  * running this file IS the opt-in — `check-policy.sh` only invokes it when
-    `DOM_PROMPT_GOLDEN=1` is set, so the default gate stays free and fast;
+  * `DOM_PROMPT_GOLDEN=1` is the opt-in, checked HERE and not only by
+    `check-policy.sh` — a consumer that registers this file in its own suite
+    runner (or anyone who runs it by hand) on a box where Ollama is warm would
+    otherwise start live inference against every scenario. One consumer measured
+    that blowing a 120s suite budget (2026-09-04). Without the variable it
+    exits 0 with a skip line;
   * it skips clean (exit 0) when local Ollama isn't reachable.
 
 What counts as "correct"
@@ -224,6 +228,10 @@ def main() -> int:
     ap.add_argument("--judge", help="judge model (overrides DOM_GOLDEN_JUDGE)")
     ap.add_argument("--gate", type=float, help="coverage gate 0-1 (overrides DOM_GOLDEN_GATE)")
     args = ap.parse_args()
+
+    if os.environ.get("DOM_PROMPT_GOLDEN") != "1":
+        print("⚠️  Skipping — opt-in eval; set DOM_PROMPT_GOLDEN=1 to run prompts against their golden sets")
+        return 0
 
     gate = args.gate if args.gate is not None else GATE
     sys.stdout.reconfigure(line_buffering=True)  # a 20-minute run must be watchable

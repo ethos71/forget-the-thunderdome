@@ -3,7 +3,7 @@
 **Boss:** `@dom` — the AI cost-cutting toolkit.
 **Source of truth:** https://github.com/ethos71/dom
 **This bot:** `forget-the-thunderdome`
-**Tracked branch:** `dom-skills-20260926`
+**Tracked branch:** `main`
 
 Any agent, human, or CI job that lands in this repo and needs to know
 *who decides* reads this file first. It is deliberately short and

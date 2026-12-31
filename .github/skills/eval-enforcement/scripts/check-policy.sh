@@ -34,6 +34,10 @@ echo "── vendored skills (superpowers + aidlc v1, no AI-DLC engine) ─"
 python3 .github/evals/skills/test_vendored_skills.py
 
 echo ""
+echo "── context floor (auto-loaded CLAUDE.md + imports <= 40 KB) ─"
+python3 .github/evals/skills/test_context_floor.py
+
+echo ""
 echo "── script placement (no stray *.sh at repo root) ───────────"
 python3 .github/evals/skills/test_script_placement.py
 
@@ -127,6 +131,30 @@ if [[ -f .github/evals/tools/test_delegate_model_tag.py ]]; then
   python3 .github/evals/tools/test_delegate_model_tag.py
 else
   echo "delegate-model-tag eval not installed — skipping"
+fi
+
+echo ""
+echo "── install guard (no worktree / temp-dir installs) ──────────"
+if [[ -f .github/evals/tools/test_install_guard.py ]]; then
+  python3 .github/evals/tools/test_install_guard.py
+else
+  echo "install-guard eval not installed — skipping"
+fi
+
+echo ""
+echo "── check-rates band (rate vs live endpoint price band) ─────"
+if [[ -f .github/evals/tools/test_check_rates_band.py ]]; then
+  python3 .github/evals/tools/test_check_rates_band.py
+else
+  echo "check-rates-band eval not installed — skipping"
+fi
+
+echo ""
+echo "── long-session warning (once past 250K, never blocks) ─────"
+if [[ -f .github/evals/tools/test_context_warning.py ]]; then
+  python3 .github/evals/tools/test_context_warning.py
+else
+  echo "context-warning eval not installed — skipping"
 fi
 
 echo ""

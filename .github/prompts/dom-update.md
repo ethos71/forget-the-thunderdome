@@ -42,7 +42,7 @@ when: A dom delegate task says "dom update to vX", or dom status / .dom/VERSION 
      `hooks` block before this update, `install.sh` will NOT overwrite it
      live — it drops `.claude/settings.json.example` instead. Merge the
      entries you want from it into your real `settings.json` by hand.
-     There are two, and they are separate decisions:
+     There are three, and they are separate decisions:
      `hooks.SessionStart` runs `dom-session-reload.py`; skipping it
      silently loses the `/clear`-recovery mechanism (see
      `pre-clear-checkpoint.md`) with no error telling you it's gone.
@@ -55,6 +55,9 @@ when: A dom delegate task says "dom update to vX", or dom status / .dom/VERSION 
      the rule that cost a bot a day of cleanup on 2026-07-12. If you
      already run your own `PreToolUse` hook, both entries coexist; add
      the guard alongside yours rather than replacing it.
+     `hooks.UserPromptSubmit` runs `dom-context-warning.py`, which says
+     once per session, past 250K tokens of context, to finish, save state
+     and `/clear`. It never blocks.
    - **A new eval going red on the install commit.** Evals in
      `.github/evals/tools/` are skip-safe by design and are NOT hash-pinned
      in the manifest, so they pass whether or not you adopt the thing they

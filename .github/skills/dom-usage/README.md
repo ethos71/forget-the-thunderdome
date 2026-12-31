@@ -13,6 +13,11 @@ the log schema and audit rules.
 - `scripts/usage.sh` — thin wrapper; runs the analyzer with your flags.
 - `scripts/usage.py` — reads `.dom/usage.jsonl`, aggregates per model,
   audits Ollama enforcement, prints the report. Stdlib only.
+- `scripts/check-rates.py` — verifies `_OPENROUTER_ALIASES` targets exist and
+  each `_OPENROUTER_RATES` entry sits within 2x of the live price **band**
+  (min..max across the model's OpenRouter endpoints; headline price if the
+  endpoints call fails). Exit 0 current / 1 stale / 2 offline. Run weekly by
+  `bin/dom-weekly`; pinned by `.github/evals/tools/test_check_rates_band.py`.
 - `references/usage-log-format.md` — record schema + enforcement logic.
 
 ## Quick start

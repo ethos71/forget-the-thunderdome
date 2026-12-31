@@ -120,7 +120,7 @@ def _roster_names() -> set[str]:
     # This repo's own identity is legitimately named in its own BOSS.md.
     names.discard(PROJECT_ROOT.name)
     names.discard("dom")
-    return {n for n in names if len(n) > 3}
+    return names
 
 
 def check_no_leak() -> list[str]:
@@ -128,8 +128,14 @@ def check_no_leak() -> list[str]:
         return []
     text = BOSS.read_text(encoding="utf-8", errors="ignore")
     issues = []
+    # A short name (<= 3 chars, e.g. a 3-letter bot key) is only matched in
+    # @-owner form so ordinary words don't false-positive. It used to be
+    # skipped entirely, and a public repo's BOSS.md shipped `@<bot>` for a
+    # 3-letter sibling unnoticed (fleet audit, 2026-09-28).
     for name in sorted(_roster_names()):
-        if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text, re.IGNORECASE):
+        pat = (rf"(?<![\w-]){re.escape(name)}(?![\w-])" if len(name) > 3
+               else rf"@{re.escape(name)}(?![\w-])")
+        if re.search(pat, text, re.IGNORECASE):
             issues.append(
                 f"BOSS.md names sibling bot {name!r} — BOSS.md is tracked and some "
                 f"repos carrying it are PUBLIC. Remove it; the roster stays private."

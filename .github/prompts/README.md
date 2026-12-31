@@ -73,9 +73,24 @@ prevent for evals. Today the two action registries are:
   `ask_local`, `get_context`) — each docstring's first line is its
   `kind: action` description; the function signature is its `invoke:`.
 
-`dom prompt` doesn't read either registry yet — that's
-`ACTIONS-PROMPTS-UNIFY`'s next slice, not this one. This section
-documents the contract now so both registries already comply with it.
+`dom prompt` reads both registries through
+`.github/commands/dom-actions.py` (stdlib-only, parses, never imports):
+no argument lists prompts and actions together; `dom prompt <name>`
+prints a prompt's body, or an action's `kind:`/`description:`/`invoke:`.
+`.github/evals/tools/test_action_registry.py` fails if the header and
+the dispatcher drift apart in either direction.
+
+**Golden sets, by kind.** A prompt's golden set lives in its own
+`## Golden scenarios` section, judged by an LLM
+(`test_prompt_golden_shape.py` / `test_prompt_golden_run.py`). An
+action is deterministic, so its golden set is a behavior test in
+`.github/evals/tools/` that runs the real command against fixtures, for
+example `test_delegate_model_tag.py` (`dom delegate`),
+`test_fleet_report.py` (`dom fleet`), `test_version_drift.py`
+(`dom status` / `dom update --check`) and `test_action_registry.py`
+(the registry). They share a name, not a mechanism: an LLM judge
+adds nothing to a command whose output can be compared exactly.
+New actions get a tools/ behavior test, not a golden block.
 
 ## Seed prompts
 

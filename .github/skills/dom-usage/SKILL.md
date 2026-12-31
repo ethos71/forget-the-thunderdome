@@ -94,7 +94,10 @@ second instead of ~12; `--no-cache` forces a full rescan, and
   Code's built-in `/usage` is the authority on your actual plan usage.
 - OpenRouter costs are **estimates** from a rate table in `agent_tools.py`
   (`_OPENROUTER_RATES`, USD per 1M tokens). Edit it to match your plan; token
-  counts are exact.
+  counts are exact. `scripts/check-rates.py` flags an entry only when it is
+  >2x outside the live price band across the model's OpenRouter endpoints —
+  dom pins no provider, so any endpoint's price is a legitimate bill (a
+  headline-only check flapped on llama-3.3-70b between $0.10 and $0.71).
 
 See `references/usage-log-format.md` for the record schema, the enforcement
 rules, and how to extend the audit.

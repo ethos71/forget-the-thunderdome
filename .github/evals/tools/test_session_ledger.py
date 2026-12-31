@@ -17,7 +17,7 @@ The five failure modes this locks down, all of which produce a plausible
 number rather than a crash:
 
   1. CACHE MULTIPLIERS DROPPED. Cache reads are ~75% of real spend and are
-     billed at 0.1x input; cache writes at 1.25x. Treating either as plain
+     billed at 0.025-0.1x input; cache writes at 1.25x or 2x. Treating either as plain
      input (or as free) moves the total by multiples.
   2. REPLAYED ROWS DOUBLE-COUNTED. A resumed session rewrites earlier
      assistant turns into a new transcript. On this host that is more replayed
@@ -418,7 +418,98 @@ def check_missing_root_is_skip_safe() -> list[str]:
     return issues
 
 
+def _price_one(model: str, usage: dict) -> dict:
+    with tempfile.TemporaryDirectory() as td:
+        _, repo, root, proj = _mkhost(Path(td))
+        (proj / "s1.jsonl").write_text(_line("m1", model, usage, _ts(1)) + "\n", encoding="utf-8")
+        return _run(root, repo, "--no-cache")
+
+
+def check_current_model_rates() -> list[str]:
+    """Hand-computed from the published price page, 2026-12-31. A newer model
+    must not inherit an older one's rate because its id starts the same way:
+    opus-5-5 was priced as opus-5, 2.5x too high on cache reads."""
+    issues = []
+    for model, want in (
+        # 1M in + 100K out + 2M 5m-writes + 10M reads
+        ("claude-opus-5-5", 4.00 + 2.00 + 10.00 + 2.00),
+        ("claude-opus-5-6[1m]", 4.00 + 2.00 + 10.00 + 2.00),
+        ("claude-sonnet-5-6-20261101", 2.00 + 1.00 + 5.00 + 1.00),
+        ("claude-sonnet-5", 2.00 + 1.00 + 5.00 + 2.00),
+        ("claude-fable-5-2", 8.00 + 4.00 + 20.00 + 2.00),
+    ):
+        got = _price_one(model, OPUS_CALL)["est_cost_usd_list"]
+        if not _approx(got, want):
+            issues.append(f"{model} priced at ${got}, want ${want:.2f}")
+    out = _price_one("claude-opus-5-9", OPUS_CALL)
+    if out["est_cost_usd_list"] or "claude-opus-5-9" not in json.dumps(out):
+        issues.append("a future opus-5-9 was given opus-5's rate instead of being reported unpriced")
+    return issues
+
+
+def check_haiku_long_prompt_tier() -> list[str]:
+    """Haiku 5.5 costs 5x more on a call whose prompt is over 100K tokens."""
+    issues = []
+    for reads, want in ((90_000, 0.0509), (1_000_000, 0.30)):  # + 100K output
+        usage = {"input_tokens": 0, "output_tokens": 100_000,
+                 "cache_creation_input_tokens": 0, "cache_read_input_tokens": reads}
+        got = _price_one("claude-haiku-5-5", usage)["est_cost_usd_list"]
+        if not _approx(got, want, 0.006):
+            issues.append(f"haiku-5-5 with a {reads:,}-token prompt: ${got}, want ${want}")
+    return issues
+
+
+def check_one_hour_cache_writes() -> list[str]:
+    """1-hour writes cost 2x input; only the 5-minute ones cost 1.25x."""
+    usage = dict(OPUS_CALL, cache_creation={
+        "ephemeral_1h_input_tokens": 1_500_000, "ephemeral_5m_input_tokens": 500_000})
+    want = 5.00 + 2.50 + (1.5 * 10.00 + 0.5 * 6.25) + 5.00
+    got = _price_one("claude-opus-5", usage)["est_cost_usd_list"]
+    return [] if _approx(got, want) else [f"1h cache writes: ${got}, want ${want:.2f}"]
+
+
+def check_subagent_transcripts_are_counted() -> list[str]:
+    """Subagents write to <session>/subagents/*.jsonl, not the top level."""
+    issues = []
+    with tempfile.TemporaryDirectory() as td:
+        _, repo, root, proj = _mkhost(Path(td))
+        (proj / "s1.jsonl").write_text(
+            _line("m1", "claude-opus-5", OPUS_CALL, _ts(1)) + "\n", encoding="utf-8")
+        sub = proj / "s1" / "subagents"
+        sub.mkdir(parents=True)
+        (sub / "agent-a.jsonl").write_text(
+            _line("m1", "claude-opus-5", OPUS_CALL, _ts(1)) + "\n"
+            + _line("m2", "claude-haiku-4-5", HAIKU_CALL, _ts(1)) + "\n", encoding="utf-8")
+        for args in (("--no-cache",), (), ()):  # full, fills cache, reads cache
+            out = _run(root, repo, *args)
+            if out["totals"]["calls"] != 2 or not _approx(
+                    out["est_cost_usd_list"], OPUS_CALL_COST + HAIKU_CALL_COST):
+                issues.append(f"{args or 'cached'}: {out['totals']['calls']} calls, "
+                              f"${out['est_cost_usd_list']}; want 2 calls, $27.00")
+    return issues
+
+
+def check_partial_output_rows_use_the_final_count() -> list[str]:
+    """One reply is logged over several rows and the early ones can carry a
+    partial output count. Bill the final one, once."""
+    with tempfile.TemporaryDirectory() as td:
+        _, repo, root, proj = _mkhost(Path(td))
+        rows = [_line("m1", "claude-opus-5", dict(OPUS_CALL, output_tokens=n), _ts(1))
+                for n in (7, 100_000, 7)]
+        (proj / "s1.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        out = _run(root, repo, "--no-cache")
+        if out["totals"]["calls"] != 1 or not _approx(out["est_cost_usd_list"], OPUS_CALL_COST):
+            return [f"{out['totals']['calls']} calls, ${out['est_cost_usd_list']}; "
+                    f"want 1 call, ${OPUS_CALL_COST:.2f}"]
+    return []
+
+
 CHECKS = [
+    check_partial_output_rows_use_the_final_count,
+    check_current_model_rates,
+    check_haiku_long_prompt_tier,
+    check_one_hour_cache_writes,
+    check_subagent_transcripts_are_counted,
     check_cost_arithmetic,
     check_cache_multipliers_are_applied,
     check_replayed_rows_are_deduped,

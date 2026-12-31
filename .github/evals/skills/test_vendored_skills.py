@@ -2,7 +2,7 @@
 """Universal eval — vendored Claude Code skills (superpowers + AI-DLC v1).
 
 dom ships third-party skills into `.claude/skills/` (see VENDORED.md there):
-superpowers v6.4.2 and AI-DLC v1.0.1 as a single `aidlc` skill. This eval
+superpowers v7.0.2 and AI-DLC v1.0.1 as a single `aidlc` skill. This eval
 reads the real files, not exit codes, and fails when:
 
   - a file listed in `.claude/skills/FILES` is missing, or has lost its

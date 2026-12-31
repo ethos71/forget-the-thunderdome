@@ -66,9 +66,18 @@ def check_delegate_import() -> list[str]:
     if tools is None:
         return ["missing .github/commands/dom-tools.sh — toolkit not installed (rerun install.sh)"]
 
-    # In dom itself dom-tools.sh is the unpatched template; consumers have the
-    # placeholder substituted by install.sh. Substitute for both cases.
-    text = tools.read_text(encoding="utf-8").replace("DOM_PROJECT_DIR", str(PROJECT_ROOT))
+    raw = tools.read_text(encoding="utf-8")
+    # dom-tools.sh resolves $DOM_PROJECT_DIR at run time (since 2026.12.26).
+    # Until then install.sh wrote the absolute install path into the file and
+    # the bot committed it: a home directory in every repo, public ones too.
+    baked = [ln.strip() for ln in raw.splitlines()
+             if str(Path.home()) in ln and not ln.lstrip().startswith("#")]
+    if baked:
+        return [f"{tools.name} has a local path baked in ({baked[0][:60]}…) — "
+                "re-run install.sh and commit the new dom-tools.sh"]
+    # Mirror the run-time resolution; the bare token covers a pre-2026.12.26 shim.
+    text = (raw.replace("$DOM_PROJECT_DIR", str(PROJECT_ROOT))
+               .replace("DOM_PROJECT_DIR", str(PROJECT_ROOT)))
 
     inserts = re.findall(r"sys\.path\.insert\(0,\s*'([^']+)'\)", text)
     m = re.search(r"^from ([A-Za-z_][\w.]*) import delegate_task\s*$", text, re.MULTILINE)

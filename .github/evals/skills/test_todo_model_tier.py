@@ -39,7 +39,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 TODO_PATH = PROJECT_ROOT / "TODO.md"
 
-ALLOWED_MODEL_PINS = {"ollama", "haiku", "sonnet", "opus", "auto"}
+ALLOWED_MODEL_PINS = {"ollama", "haiku", "sonnet", "opus", "fable", "auto"}
 
 MODEL_TAG_RE = re.compile(r"\*\*\(Model:\s*([^)]+)\)\*\*", re.IGNORECASE)
 TOP_LEVEL_OPEN_RE = re.compile(r"^- \[ \] (.*)$")

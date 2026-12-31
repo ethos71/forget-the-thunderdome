@@ -13,7 +13,7 @@ governs dom's own skills. These keep their upstream shape.
 
 | Source | Pinned | License | What we took |
 |---|---|---|---|
-| [obra/superpowers](https://github.com/obra/superpowers) | v6.4.2 (main @ 2026-09-25) | MIT | `skills/` — 14 of 15 skills |
+| [obra/superpowers](https://github.com/obra/superpowers) | v7.0.2 (main @ 2026-11-03) | MIT | `skills/` — 14 of 15 skills |
 | [awslabs/aidlc-workflows](https://github.com/awslabs/aidlc-workflows) | **v1.0.1** | MIT-0 | `aidlc-rules/` → the `aidlc` skill |
 
 License texts: `.licenses/`.
@@ -38,7 +38,9 @@ License texts: `.licenses/`.
 
 1. **superpowers**: `superpowers:<skill>` → `<skill>` everywhere. Project
    skills are invoked by bare name, and the plugin namespace does not exist
-   here.
+   here. In `writing-skills/references/discovery.md` the "Good:" naming
+   examples also lose the `superpowers:` prefix, so those examples now show
+   bare names (accepted; the prefix does not exist here).
 2. **aidlc**: upstream `core-workflow.md` becomes `aidlc/SKILL.md`. The
    changes are: frontmatter added, a dom header added (lifecycle vs
    technique vs ship gate), the first two lines ("OVERRIDES all other

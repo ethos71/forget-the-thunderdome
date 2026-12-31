@@ -8,7 +8,8 @@ interactive Claude Code sessions — so the meter was watching a pipe almost no
 traffic takes, and every "we cut spend by X%" claim was unfalsifiable.
 
 This reads the other pipe: the session transcripts Claude Code writes to
-~/.claude/projects/<slug>/<session-uuid>.jsonl. Every assistant turn carries a
+~/.claude/projects/<slug>/<session-uuid>.jsonl, and its subagents' under
+<session-uuid>/subagents/. Every assistant turn carries a
 `message.usage` block with the four token classes, so the transcripts ARE the
 bill.
 
@@ -51,32 +52,48 @@ rule — not .github/commands/ (sourced tools) or .github/scripts/ (CI).
 import argparse
 import json
 import os
+import re
 import sys
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 DEFAULT_ROOT = Path.home() / ".claude" / "projects"
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 
-# USD per 1M tokens (input, output), Anthropic first-party list rates.
-# Source: claude-api skill model table, checked 2026-08-11. Cache multipliers
-# are applied to the INPUT rate: 5-minute write 1.25x, read 0.1x.
+# USD per 1M tokens (input, output, cache-read multiplier on input), Anthropic
+# first-party list rates. Source: platform.claude.com pricing page, checked
+# 2026-12-31. Cache writes cost 1.25x input (5-minute) or 2x input (1-hour).
 _RATES = {
-    "claude-fable-5": (10.0, 50.0),
-    "claude-mythos-5": (10.0, 50.0),
-    "claude-opus-5": (5.0, 25.0),
-    "claude-opus-4-8": (5.0, 25.0),
-    "claude-opus-4-7": (5.0, 25.0),
-    "claude-opus-4-6": (5.0, 25.0),
-    "claude-opus-4-5": (5.0, 25.0),
-    "claude-sonnet-5": (3.0, 15.0),
-    "claude-sonnet-4-6": (3.0, 15.0),
-    "claude-sonnet-4-5": (3.0, 15.0),
-    "claude-haiku-4-5": (1.0, 5.0),
+    "claude-fable-5-2": (8.0, 40.0, 0.025),
+    "claude-mythos-5-2": (8.0, 40.0, 0.025),
+    "claude-fable-5-1": (10.0, 50.0, 0.025),
+    "claude-mythos-5-1": (10.0, 50.0, 0.025),
+    "claude-fable-5": (10.0, 50.0, 0.10),
+    "claude-mythos-5": (10.0, 50.0, 0.10),
+    "claude-opus-5-6": (4.0, 20.0, 0.05),
+    "claude-opus-5-5": (4.0, 20.0, 0.05),
+    "claude-opus-5": (5.0, 25.0, 0.10),
+    "claude-opus-4-8": (5.0, 25.0, 0.10),
+    "claude-opus-4-7": (5.0, 25.0, 0.10),
+    "claude-opus-4-6": (5.0, 25.0, 0.10),
+    "claude-opus-4-5": (5.0, 25.0, 0.10),
+    "claude-sonnet-5-6": (2.0, 10.0, 0.05),
+    "claude-sonnet-5-5": (2.0, 10.0, 0.05),
+    "claude-sonnet-5": (2.0, 10.0, 0.10),
+    "claude-sonnet-4-6": (3.0, 15.0, 0.10),
+    "claude-sonnet-4-5": (3.0, 15.0, 0.10),
+    "claude-haiku-5-5": (0.10, 0.50, 0.10),
+    "claude-haiku-5-5 (prompt >100K)": (0.50, 2.50, 0.10),
+    "claude-haiku-4-5": (1.0, 5.0, 0.10),
 }
 _CACHE_WRITE_MULT = 1.25
-_CACHE_READ_MULT = 0.10
+_CACHE_WRITE_1H_MULT = 2.0
+_HAIKU_LONG_PROMPT = 100_000
+
+# How many of the cache_creation_input_tokens were 1-hour writes. A subset, so
+# it is kept out of _TOKEN_FIELDS, whose members add up to the total.
+_WRITE_1H = "cache_creation_1h_input_tokens"
 
 _TOKEN_FIELDS = (
     "input_tokens",
@@ -87,7 +104,7 @@ _TOKEN_FIELDS = (
 
 
 def _rate_for(model: str):
-    """(input, output) $/MTok for a model id, or None when we don't know it.
+    """(input, output, cache-read multiplier) for a model id, or None.
 
     Returns None rather than guessing. An unpriced model is reported as an
     explicit gap in the report — a cost number that silently treats unknown
@@ -96,33 +113,38 @@ def _rate_for(model: str):
     if model in _RATES:
         return _RATES[model]
     # Tolerate a date-suffixed or [1m]-suffixed variant of a known id.
-    for known, rate in _RATES.items():
-        if model.startswith(known):
-            return rate
-    return None
+    # Nothing looser: opus-5-5 is not opus-5, and a plain prefix match said it was.
+    return _RATES.get(re.sub(r"(-\d{8})?(\[\w+\])?$", "", model))
+
+
+def _cost_parts(model: str, c) -> dict:
+    """USD per token class; empty when the model has no known rate."""
+    rate = _rate_for(model)
+    if rate is None:
+        return {}
+    rin, rout, read_mult = rate
+    writes, writes_1h = c["cache_creation_input_tokens"], c[_WRITE_1H]
+    return {
+        "input": c["input_tokens"] * rin / 1e6,
+        "output": c["output_tokens"] * rout / 1e6,
+        "cache write": rin / 1e6 * (
+            (writes - writes_1h) * _CACHE_WRITE_MULT + writes_1h * _CACHE_WRITE_1H_MULT),
+        "cache read": c["cache_read_input_tokens"] * rin * read_mult / 1e6,
+    }
 
 
 def _cost(model: str, c) -> float:
-    rate = _rate_for(model)
-    if rate is None:
-        return 0.0
-    rin, rout = rate
-    return (
-        c["input_tokens"] * rin
-        + c["output_tokens"] * rout
-        + c["cache_creation_input_tokens"] * rin * _CACHE_WRITE_MULT
-        + c["cache_read_input_tokens"] * rin * _CACHE_READ_MULT
-    ) / 1_000_000
+    return sum(_cost_parts(model, c).values())
 
 
 def _new_counter():
-    d = {f: 0 for f in _TOKEN_FIELDS}
+    d = {f: 0 for f in (*_TOKEN_FIELDS, _WRITE_1H)}
     d["calls"] = 0
     return d
 
 
 def _add(dst, src):
-    for f in _TOKEN_FIELDS:
+    for f in (*_TOKEN_FIELDS, _WRITE_1H):
         dst[f] += src[f]
     dst["calls"] += src["calls"]
 
@@ -213,6 +235,7 @@ def _parse_chunk(raw: bytes, meta: dict) -> tuple[list, int]:
             int(usage.get("output_tokens") or 0),
             int(usage.get("cache_creation_input_tokens") or 0),
             int(usage.get("cache_read_input_tokens") or 0),
+            int((usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0),
         ])
     return rows, consumed
 
@@ -278,7 +301,7 @@ def scan(root: Path, since_days: int | None, scope: str = "self",
     new_cache: dict = {}
 
     cells: dict = defaultdict(_new_counter)
-    seen_ids: set[str] = set()
+    billed: dict = {}  # message id -> [its cell, output tokens counted so far]
     meta = {
         "scope": scope,
         "files": 0,
@@ -295,14 +318,16 @@ def scan(root: Path, since_days: int | None, scope: str = "self",
         if not d.is_dir():
             continue
         project = _project_label(d.name, workspace_prefix)
-        for path in sorted(d.glob("*.jsonl")):
+        for path in sorted(d.rglob("*.jsonl")):
+            # rglob: subagents write to <session>/subagents/, and on a busy bot
+            # they are most of the bill.
             meta["files"] += 1
             key = str(path)
             rows, entry = _rows_for_file(path, cache.get(key), meta)
             if entry is not None:
                 new_cache[key] = entry
 
-            for mid, model, ts, tin, tout, cwr, crd in rows:
+            for mid, model, ts, tin, tout, cwr, crd, cwr_1h in rows:
                 if cutoff is not None:
                     if not ts:
                         continue
@@ -319,19 +344,31 @@ def scan(root: Path, since_days: int | None, scope: str = "self",
                 # id, and report how many rows that dropped so the number is
                 # auditable rather than quietly "cleaned".
                 if mid:
-                    if mid in seen_ids:
+                    if mid in billed:
+                        # Early rows of a reply can carry a partial output
+                        # count, so top the call up to the highest one seen.
+                        prior = billed[mid]
+                        if tout > prior[1]:
+                            prior[0]["output_tokens"] += tout - prior[1]
+                            prior[1] = tout
                         meta["duplicates_skipped"] += 1
                         continue
-                    seen_ids.add(mid)
+
+                if (model.startswith("claude-haiku-5-5")
+                        and tin + cwr + crd > _HAIKU_LONG_PROMPT):
+                    model = "claude-haiku-5-5 (prompt >100K)"
 
                 if model != "<synthetic>" and _rate_for(model) is None:
                     meta["unpriced_models"].add(model)
 
                 cell = cells[(project, model, ts[:7] if ts else "")]
+                if mid:
+                    billed[mid] = [cell, tout]
                 cell["input_tokens"] += tin
                 cell["output_tokens"] += tout
                 cell["cache_creation_input_tokens"] += cwr
                 cell["cache_read_input_tokens"] += crd
+                cell[_WRITE_1H] += cwr_1h
                 cell["calls"] += 1
 
                 if ts:
@@ -440,25 +477,13 @@ def render_text(agg, costs, meta, key):
     if cost > 0:
         share = {}
         for model, c in agg["model"].items():
-            rate = _rate_for(model)
-            if rate is None:
-                continue
-            rin, rout = rate
-            share["input"] = share.get("input", 0) + c["input_tokens"] * rin
-            share["output"] = share.get("output", 0) + c["output_tokens"] * rout
-            share["cache write"] = (
-                share.get("cache write", 0)
-                + c["cache_creation_input_tokens"] * rin * _CACHE_WRITE_MULT
-            )
-            share["cache read"] = (
-                share.get("cache read", 0)
-                + c["cache_read_input_tokens"] * rin * _CACHE_READ_MULT
-            )
+            for label, usd in _cost_parts(model, c).items():
+                share[label] = share.get(label, 0) + usd
         lines.append("")
         lines.append("  where the money is:")
         for label, v in sorted(share.items(), key=lambda kv: -kv[1]):
             lines.append(
-                f"    {label:<14}${v / 1e6:>9,.0f}   {v / (cost * 1e6) * 100:>5.1f}%"
+                f"    {label:<14}${v:>9,.0f}   {v / cost * 100:>5.1f}%"
             )
 
     lines.append("")

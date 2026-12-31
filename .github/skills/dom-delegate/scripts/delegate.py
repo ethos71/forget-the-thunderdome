@@ -53,6 +53,9 @@ FLEET_EVALS = [
     "test_script_placement",
     "test_todo_model_tier",
     "test_boss_contract",
+    "test_prompt_golden_shape",
+    "test_vendored_skills",
+    "test_context_floor",
 ]
 FLEET_SKIPPED_EVALS = ["test_capture_privacy", "test_toolkit_smoke"]
 
